@@ -108,12 +108,30 @@ def test_fetch_offers_query(write_config, monkeypatch):
     result = dashboard.fetch_offers(2, 16, 32)
 
     broad, focused = queries
-    assert broad.endswith("bw_nvlink > 0 reliability >= 0.9 x = 1")
+    assert broad.endswith(
+        "bw_nvlink > 0 machine_id notin [2] host_id notin [3] reliability >= 0.9 x = 1"
+    )
     assert "num_gpus=2 gpu_ram >= 16" in broad
     assert "dph <=" not in broad
     # capped at the 10th cheapest allowed offer: ids 1, 4, 5, ... (2 and 3 blocked)
     assert "dph <= 0.12 " in focused
     assert [o["id"] for o in result] == [1, *range(4, 23)]
+
+
+def test_fetch_offers_empty_blocklist(monkeypatch):
+    monkeypatch.setattr(
+        dashboard, "load_blocklist", lambda: Blocklist(machines={}, hosts={})
+    )
+    queries = []
+
+    def search_offers(query, *, order, storage, limit):
+        queries.append(query)
+        return ()
+
+    monkeypatch.setattr(api, "search_offers", search_offers)
+    assert dashboard.fetch_offers(1, 0, 32) == ()
+    # an empty `notin []` would be a parse error
+    assert queries and not any("notin" in q for q in queries)
 
 
 def template(hash_id, **fields):

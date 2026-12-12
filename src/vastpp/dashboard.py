@@ -155,6 +155,14 @@ def fetch_offers(num_gpus: int, min_gpu_ram: int, disk: int) -> tuple[dict, ...]
     blocked_machines = blocklist.machine_ids
     blocked_hosts = blocklist.host_ids
     extra_criteria = config.load().offers.extra_criteria
+    # Excluded by the query too, not only by offer_allowed afterwards: the search
+    # leaves out near-duplicates of the offers it returns (see SEARCH_LIMIT), so
+    # a blocked machine could hide an identical sibling on the same host.
+    blocked_criteria = tuple(
+        f"{field} notin [{','.join(map(str, sorted(ids)))}]"
+        for field, ids in (("machine_id", blocked_machines), ("host_id", blocked_hosts))
+        if ids
+    )
 
     def search(cap: float | None) -> tuple[dict, ...]:
         criteria = (
@@ -166,12 +174,14 @@ def fetch_offers(num_gpus: int, min_gpu_ram: int, disk: int) -> tuple[dict, ...]
             # out the broken SYS-topology boxes whose collectives hang or crawl
             # (which wrecks data sharding). A stricter filter would be > 100.
             *(("bw_nvlink > 0",) if num_gpus > 1 else ()),
+            *blocked_criteria,
             # last, so they replace any built-in on the same field and operator
             *extra_criteria,
         )
         query = " ".join(criteria)
         data = api.search_offers(query, order="dph", storage=disk, limit=SEARCH_LIMIT)
-        # Drop blocklisted hardware and AVX-less CPUs that the query can't express.
+        # Drop AVX-less CPUs, which the query can't express, and blocklisted
+        # hardware again, in case extra_criteria overrode its exclusion.
         allowed = (o for o in data if offer_allowed(o, blocked_machines, blocked_hosts))
         return tuple(sorted(allowed, key=lambda o: api.require_field(o, "dph_total")))
 
