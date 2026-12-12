@@ -19,7 +19,7 @@ import shlex
 import subprocess
 import sys
 from pathlib import Path
-from typing import NoReturn
+from typing import Any, NoReturn
 
 from vastpp import config
 
@@ -61,7 +61,7 @@ def git_output(*args: str) -> str:
 
 
 def run_step(
-    args: list[str], step: str, stdin_script: str | None = None, **kwargs: object
+    args: list[str], step: str, stdin_script: str | None = None, **kwargs: Any
 ) -> None:
     """Run a passthru subprocess; on failure exit cleanly with the step name
     and exit code. The child's own stderr already streamed to the terminal.
@@ -75,7 +75,7 @@ def run_step(
         kwargs.setdefault("input", stdin_script)
         kwargs.setdefault("text", True)
     try:
-        subprocess.run(args, check=True, **kwargs)  # type: ignore[arg-type]
+        subprocess.run(args, check=True, **kwargs)
     except subprocess.CalledProcessError as e:
         fail(f"{step} failed (exit {e.returncode})")
 

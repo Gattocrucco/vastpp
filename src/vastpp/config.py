@@ -14,6 +14,7 @@ import re
 import tomllib
 from dataclasses import dataclass, field, fields
 from pathlib import Path
+from typing import Any
 
 
 def _xdg_dir(var: str, default: str) -> Path:
@@ -99,10 +100,10 @@ class Config:
     lease: LeaseConfig = field(default_factory=LeaseConfig)
 
 
-SECTIONS = {f.name: f.type for f in fields(Config)}
+SECTIONS: dict[str, Any] = {f.name: f.type for f in fields(Config)}
 
 
-def _check_value(value: object, typ: type, ctx: str) -> object:
+def _check_value(value: object, typ: object, ctx: str) -> Any:
     if typ is str:
         if not isinstance(value, str):
             raise ConfigError(f"{ctx}: expected a string, got {value!r}")
@@ -119,7 +120,7 @@ def _check_value(value: object, typ: type, ctx: str) -> object:
     raise AssertionError(f"unhandled config type {typ!r}")
 
 
-def _parse_section(cls: type, raw: object, ctx: str) -> object:
+def _parse_section(cls: Any, raw: object, ctx: str) -> Any:
     if not isinstance(raw, dict):
         raise ConfigError(f"[{ctx}]: expected a table, got {raw!r}")
     known = {f.name: f.type for f in fields(cls)}

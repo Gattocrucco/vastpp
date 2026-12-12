@@ -101,6 +101,7 @@ BOOTING_BAD_IMAGE = {
 def test_boot_error():
     assert sync.boot_error({"status_msg": MANIFEST_ERROR}) == MANIFEST_ERROR.strip()
     long = sync.boot_error({"status_msg": "Error response from daemon: " + "x" * 300})
+    assert long is not None
     assert len(long) == sync.BOOT_ERROR_MAX_CHARS and long.endswith("…")
     assert sync.boot_error({"status_msg": "success, running vastai/base-image"}) is None
     assert sync.boot_error({"status_msg": None}) is None
