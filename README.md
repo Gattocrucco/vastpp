@@ -1,0 +1,180 @@
+Written by Claude Opus 5.5.
+
+# vastpp
+
+Command-line helpers for renting and using GPU machines on
+[vast.ai](https://vast.ai), built on the official `vastai` SDK.
+
+- **`vastpp`**: dashboard of your instances, spend, credit runway, templates,
+  and the cheapest offers that pass a set of quality filters. On a terminal it
+  then lets you rent, stop, start or destroy.
+- **`vastpp sync`**: health-checks every instance (SSH, GPU and CUDA, AVX, the
+  machine's own internet speed) and writes an ssh `Host` entry for each usable
+  one. A freshly rented machine that fails is destroyed and blocklisted, so the
+  dashboard stops offering it.
+- **`vastpp push`**: pushes the current git branch to `/workspace/<repo>` on an
+  instance and runs the repo's `.vastpp/bootstrap.sh` there.
+
+Linux and macOS only. Needs Python 3.11 or later.
+
+## Install
+
+From a clone of this repository:
+
+```sh
+uv tool install .        # or: pipx install .
+```
+
+Or `make install`, which installs it with uv using the dependency versions
+pinned in `uv.lock`, together with the [Claude Code skill](#claude-code-skill).
+
+The `vastai` CLI is handy alongside it, for setting the API key and for anything
+vastpp doesn't do: `uv tool install vastai`.
+
+## Setup
+
+1. **API key.** Create one on vast.ai and store it with
+   `vastai set api-key <key>`; vastpp reads it the way the `vastai` SDK does
+   (the `VAST_API_KEY` environment variable, else
+   `~/.config/vastai/vast_api_key`).
+2. **SSH key.** Add your public key to your vast.ai account. If its private key
+   isn't one ssh uses by default (or loaded in your agent), point
+   `ssh.identity_file` at it in the config file (below).
+3. **ssh config.** `vastpp sync` writes its `Host` entries to
+   `~/.ssh/config_vastpp`. Pull that in by putting this line at the top of
+   `~/.ssh/config`, before any `Host` block:
+
+   ```
+   Include config_vastpp
+   ```
+
+4. **A template** (optional). The dashboard rents with the templates you created
+   on vast.ai, plus any listed in `rent.templates`. If there are none, it offers
+   vast.ai's recommended ones instead.
+
+## Usage
+
+A typical session:
+
+```sh
+vastpp                  # pick an offer and a template, rent (or use vastai create instance)
+vastpp sync             # wait for the instance, check it, add `Host vast-<gpu>-<id>`
+vastpp push             # in your repo: push the branch and run .vastpp/bootstrap.sh
+ssh vast-rtx3060-12345678 'cd /workspace/<repo> && ...'
+vastpp                  # destroy the instance when done (or vastai destroy instance)
+```
+
+Run `vastpp <subcommand> --help` for the details of each.
+
+### Dashboard
+
+```sh
+vastpp                                          # 1 GPU, any VRAM, 32 GiB disk
+vastpp --num-gpus 2 --min-gpu-ram 40 --disk 100
+```
+
+Offers are sorted by price, which includes the `--disk` storage. Built-in
+filters: verified hosts, reliability of at least 0.99, enough CPU cores, RAM,
+disk speed, PCIe bandwidth and internet speed (also per tenant, on machines
+split among several renters), at least 2 directly mapped ports, no CPUs without
+AVX, no blocklisted machines or hosts, and NVLink when asking for several GPUs.
+vastpp also runs two searches instead of one, because a single vast.ai search
+leaves out some cheap offers.
+
+Without a terminal on stdin (e.g. `vastpp < /dev/null`) the dashboard only
+prints, ending with an example `vastai create instance` command.
+
+### sync
+
+`vastpp sync` polls instances that are still booting for up to 5 minutes. Each
+running instance must accept SSH, pass a GPU check (nvidia-smi, CUDA
+initialisation, AVX) and download at 200 Mbps or more with at most 250 ms
+latency. The internet check runs on the instance itself, against Cloudflare's
+speed test and PyPI.
+
+- A usable instance gets a `Host vast-<gpu>-<id>` entry: user `root`, host-key
+  checking off (vast.ai reuses addresses across rentals, so host keys change
+  all the time).
+- An instance that fails and was rented in the last hour, with no `Host` entry
+  yet, is destroyed (unless `--no-destroy`) and its machine blocklisted.
+- An instance that already had a `Host` entry is never destroyed or dropped
+  over a failure, which may be transient.
+- A failed connection only counts against an instance if this computer's own
+  internet works.
+
+It exits with status 1 if some instance isn't a usable host. The interactive
+dashboard runs it by itself after any change.
+
+### push
+
+Run in a git repository, on a branch, after `vastpp sync`. It picks a host
+(asks if there are several), then on that host:
+
+1. creates `/workspace/<repo>` as a git repository that accepts pushes to its
+   checked-out branch, with your git name and email, and with copies of your
+   network remotes (such as `origin`);
+2. pushes the current branch, the default branch and all tags (only commits
+   travel: uncommitted changes stay behind, with a warning);
+3. copies `.vastpp/bootstrap.sh` (the version committed on HEAD, else the file
+   on disk) to `/workspace/<repo>/bootstrap.sh` and runs it as root.
+
+It refuses if `/workspace/<repo>` already exists; `--replace` deletes it first.
+Later, push more commits with `git push <host>:/workspace/<repo> <branch>`.
+
+`.vastpp/bootstrap.sh` typically creates the environment and installs the
+project. See [`examples/bootstrap.sh`](examples/bootstrap.sh).
+
+## Configuration
+
+`$XDG_CONFIG_HOME/vastpp/config.toml`, by default
+`~/.config/vastpp/config.toml`. Every key is optional; an unknown key is an
+error. Command-line flags override it. `vastpp config` prints the file's path
+and the settings in effect. All keys, with their defaults:
+
+```toml
+[ssh]
+identity_file = ""                    # private key for the instances; "" lets ssh choose
+config_file = "~/.ssh/config_vastpp"  # where sync writes the Host entries
+
+[offers]                              # defaults of the dashboard's flags
+num_gpus = 1
+min_gpu_ram = 0                       # GB
+disk = 32                             # GiB
+extra_criteria = []                   # more search criteria, see below
+
+[rent]
+templates = []                        # hashes of templates to offer besides your own
+```
+
+`extra_criteria` takes criteria in the syntax of `vastai search offers` and adds
+them to the built-in ones. One on the same field and operator as a built-in
+criterion replaces it:
+
+```toml
+[offers]
+extra_criteria = ["reliability >= 0.995", "gpu_ram <= 24"]
+```
+
+## Blocklist
+
+`$XDG_STATE_HOME/vastpp/blocklist.json` (by default
+`~/.local/state/vastpp/`). `vastpp sync` adds machines to it, the dashboard
+hides them. To ban a whole host by hand, add it under `hosts`; the format is
+strict, any other key is an error:
+
+```json
+{
+  "machines": {"<machine_id>": {"reason": "...", "added": "<ISO-8601 UTC>", "host_id": 123, "instance_id": 456}},
+  "hosts": {"<host_id>": {"reason": "...", "added": "<ISO-8601 UTC>"}}
+}
+```
+
+## Claude Code skill
+
+[`skills/vastpp/SKILL.md`](skills/vastpp/SKILL.md) teaches Claude Code to use
+vastpp. Install it with `make install-skill`, or
+`cp -r skills/vastpp ~/.claude/skills/`.
+
+## License
+
+[MIT](LICENSE)

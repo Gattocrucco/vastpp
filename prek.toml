@@ -1,0 +1,22 @@
+# Git hooks managed by prek (https://prek.j178.dev).
+#
+#   prek install       install the git hook shims (once per clone)
+#   prek run -a        run every hook on all tracked files
+#   prek update        bump hook revs (frozen to a commit sha, with cooldown)
+#:schema https://www.schemastore.org/prek.json
+
+# `prek update` pins each repo's rev to the commit sha of its newest tag that is
+# at least a week old, so a freshly released (or hijacked) tag can't reach us
+# before it has had time to be noticed. Matches the 1-week uv exclude-newer.
+[update]
+cooldown_days = 7
+freeze = true
+
+[[repos]]
+repo = "https://github.com/astral-sh/ruff-pre-commit"
+rev = "f368fb366ff7f2f808dd324b83a6d32267799e19"  # frozen: v0.17.2
+hooks = [
+    # lint before format, as recommended upstream
+    { id = "ruff-check" },
+    { id = "ruff-format" },
+]

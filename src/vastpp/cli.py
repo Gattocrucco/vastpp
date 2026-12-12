@@ -1,0 +1,98 @@
+"""vast.ai workflow helpers.
+
+  vastpp          dashboard: your instances, spend, templates and the cheapest
+                  good offers; on a terminal, rent/stop/start/destroy
+  vastpp sync     health-check the instances and write an ssh Host entry for
+                  each usable one; destroy and blocklist fresh duds
+  vastpp push     push the current branch to a host and run
+                  .vastpp/bootstrap.sh there
+  vastpp config   show where the config file is and the settings in effect
+
+Defaults come from the config file (see `vastpp config`), flags override them.
+"""
+
+import argparse
+import sys
+
+from vastpp import api, config, dashboard, push, sync
+
+
+def build_parser(cfg: config.Config) -> argparse.ArgumentParser:
+    raw = argparse.RawDescriptionHelpFormatter
+    parser = argparse.ArgumentParser(
+        prog="vastpp", description=__doc__, formatter_class=raw
+    )
+    parser.add_argument(
+        "--num-gpus",
+        type=int,
+        default=cfg.offers.num_gpus,
+        help="GPUs per offer (default: %(default)s)",
+    )
+    parser.add_argument(
+        "--min-gpu-ram",
+        type=int,
+        default=cfg.offers.min_gpu_ram,
+        help="minimum VRAM per GPU, in GB (default: %(default)s)",
+    )
+    parser.add_argument(
+        "--disk",
+        type=int,
+        default=cfg.offers.disk,
+        help="disk to rent, in GiB, included in the prices (default: %(default)s)",
+    )
+    sub = parser.add_subparsers(dest="command", title="subcommands")
+    p_sync = sub.add_parser(
+        "sync",
+        help="health-check instances and update the ssh config",
+        description=sync.__doc__,
+        formatter_class=raw,
+    )
+    p_sync.add_argument(
+        "--no-destroy",
+        action="store_true",
+        help="do not destroy bad newly-rented instances; just report them",
+    )
+    p_push = sub.add_parser(
+        "push",
+        help="push the current branch to a host and bootstrap it",
+        description=push.__doc__,
+        formatter_class=raw,
+    )
+    p_push.add_argument(
+        "--replace",
+        action="store_true",
+        help=(
+            "remove a pre-existing /workspace/<repo> checkout on the host before "
+            "pushing; fails if there is none, so it can't silently no-op against "
+            "the wrong host"
+        ),
+    )
+    sub.add_parser(
+        "config",
+        help="show the config file path and the settings in effect",
+        description=config.__doc__,
+        formatter_class=raw,
+    )
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    api.install_scrubbing_excepthook()
+    try:
+        cfg = config.load()
+    except config.ConfigError as err:
+        print(f"error: {err}", file=sys.stderr)
+        return 2
+    args = build_parser(cfg).parse_args(argv)
+    match args.command:
+        case None:
+            return dashboard.run(
+                num_gpus=args.num_gpus, min_gpu_ram=args.min_gpu_ram, disk=args.disk
+            )
+        case "sync":
+            return sync.run(destroy=not args.no_destroy)
+        case "push":
+            return push.run(replace=args.replace)
+        case "config":
+            return config.run()
+    raise AssertionError(f"unhandled command {args.command!r}")

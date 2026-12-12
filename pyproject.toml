@@ -1,0 +1,28 @@
+[project]
+name = "vastpp"
+version = "0.1.0"
+description = "vast.ai workflow helpers: offers dashboard, health-checked ssh config, git push + bootstrap"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Giacomo Petrillo" }]
+requires-python = ">=3.11"
+# requests is what vastai uses under the hood; vastpp catches its HTTPError
+dependencies = ["vastai", "requests"]
+
+[project.scripts]
+vastpp = "vastpp.cli:main"
+
+[dependency-groups]
+dev = ["pytest"]
+
+[build-system]
+requires = ["uv_build>=0.13.6,<0.14.0"]
+build-backend = "uv_build"
+
+[tool.uv.build-backend]
+# a stray ruff cache in the package dir would otherwise ship in the wheel
+wheel-exclude = ["**/.ruff_cache"]
+
+[tool.ruff]
+src = ["src"]
