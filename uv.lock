@@ -1125,8 +1125,8 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "requests" },
-    { name = "vastai" },
+    { name = "requests", specifier = ">=2.34.2" },
+    { name = "vastai", specifier = ">=1.9.1" },
 ]
 
 [package.metadata.requires-dev]
