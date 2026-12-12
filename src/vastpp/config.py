@@ -10,6 +10,7 @@ the sync lock) lives in $XDG_STATE_HOME/vastpp/ (~/.local/state/vastpp/).
 import functools
 import json
 import os
+import re
 import tomllib
 from dataclasses import dataclass, field, fields
 from pathlib import Path
@@ -63,11 +64,39 @@ class RentConfig:
     templates: tuple[str, ...] = ()
 
 
+_DURATION_RE = re.compile(r"(?:(\d+)d)?(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?")
+
+
+def parse_duration(text: str) -> int:
+    """Seconds in a duration like "12h", "1h30m" or "2d" (units d, h, m, s)."""
+    match = _DURATION_RE.fullmatch(text)
+    if not text or not match:
+        raise ValueError(f"not a duration like 12h, 1h30m or 2d: {text!r}")
+    d, h, m, s = (int(g or 0) for g in match.groups())
+    seconds = ((d * 24 + h) * 60 + m) * 60 + s
+    if not seconds:
+        raise ValueError(f"the duration must not be zero: {text!r}")
+    return seconds
+
+
+@dataclass(frozen=True)
+class LeaseConfig:
+    # Lease that `vastpp sync` gives each new usable instance, e.g. "12h": the
+    # instance destroys itself when it ends, unless `vastpp lease` extends it.
+    # "" gives none.
+    default: str = ""
+
+    @property
+    def default_seconds(self) -> int:
+        return parse_duration(self.default) if self.default else 0
+
+
 @dataclass(frozen=True)
 class Config:
     ssh: SshConfig = field(default_factory=SshConfig)
     offers: OffersConfig = field(default_factory=OffersConfig)
     rent: RentConfig = field(default_factory=RentConfig)
+    lease: LeaseConfig = field(default_factory=LeaseConfig)
 
 
 SECTIONS = {f.name: f.type for f in fields(Config)}
@@ -132,6 +161,11 @@ def parse(data: dict) -> Config:
         # they go into a vast.ai query as-is, where e.g. a comma would split one
         if not template.isascii() or not template.isalnum():
             raise ConfigError(f"rent.templates: {template!r} is not a template hash")
+    if config.lease.default:
+        try:
+            parse_duration(config.lease.default)
+        except ValueError as err:
+            raise ConfigError(f"lease.default: {err}") from None
     return config
 
 

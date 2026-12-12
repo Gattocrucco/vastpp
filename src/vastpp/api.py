@@ -192,6 +192,12 @@ def destroy_instance(instance_id: int) -> dict:
     )
 
 
+def label_instance(instance_id: int, label: str) -> dict:
+    return dict(
+        _mutate("label_instance", lambda: _client().label_instance(instance_id, label))
+    )
+
+
 def start_instance(instance_id: int) -> dict:
     return dict(
         _mutate("start_instance", lambda: _client().start_instance(instance_id))

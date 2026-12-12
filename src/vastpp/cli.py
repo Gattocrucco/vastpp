@@ -6,6 +6,7 @@
                   each usable one; destroy and blocklist fresh duds
   vastpp push     push the current branch to a host and run
                   .vastpp/bootstrap.sh there
+  vastpp lease    show or set when instances destroy themselves
   vastpp config   show where the config file is and the settings in effect
 
 Defaults come from the config file (see `vastpp config`), flags override them.
@@ -14,7 +15,7 @@ Defaults come from the config file (see `vastpp config`), flags override them.
 import argparse
 import sys
 
-from vastpp import api, config, dashboard, push, sync
+from vastpp import api, config, dashboard, lease, push, sync
 
 
 def build_parser(cfg: config.Config) -> argparse.ArgumentParser:
@@ -67,6 +68,22 @@ def build_parser(cfg: config.Config) -> argparse.ArgumentParser:
             "the wrong host"
         ),
     )
+    p_lease = sub.add_parser(
+        "lease",
+        help="show or set when instances destroy themselves",
+        description=lease.__doc__,
+        formatter_class=raw,
+    )
+    p_lease.add_argument(
+        "host",
+        nargs="?",
+        help="host name from the ssh config file, or instance id (default: all)",
+    )
+    p_lease.add_argument(
+        "duration",
+        nargs="?",
+        help="end the lease this long from now (12h, 1h30m, 2d), or `off`",
+    )
     sub.add_parser(
         "config",
         help="show the config file path and the settings in effect",
@@ -93,6 +110,8 @@ def main(argv: list[str] | None = None) -> int:
             return sync.run(destroy=not args.no_destroy)
         case "push":
             return push.run(replace=args.replace)
+        case "lease":
+            return lease.run(host=args.host, duration=args.duration)
         case "config":
             return config.run()
     raise AssertionError(f"unhandled command {args.command!r}")

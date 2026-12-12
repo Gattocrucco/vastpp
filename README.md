@@ -14,6 +14,8 @@ Command-line helpers for renting and using GPU machines on
   dashboard stops offering it.
 - **`vastpp push`**: pushes the current git branch to `/workspace/<repo>` on an
   instance and runs the repo's `.vastpp/bootstrap.sh` there.
+- **`vastpp lease`**: a timer on each instance that destroys it when its lease
+  ends, so a forgotten instance stops billing even if your computer is off.
 
 Linux and macOS only. Needs Python 3.11 or later.
 
@@ -109,6 +111,27 @@ speed test and PyPI.
 It exits with status 1 if some instance isn't a usable host. The interactive
 dashboard runs it by itself after any change.
 
+### lease
+
+```sh
+vastpp lease                          # time left on every host
+vastpp lease vast-rtx3060-12345678 2h # the lease ends 2 hours from now
+vastpp lease vast-rtx3060-12345678 off
+```
+
+A lease is a timer that runs on the instance itself and destroys it when the
+lease ends, with the key vast.ai gives each container for that instance only
+(your account's key stays on your computer). It fires even if your computer is
+off or the session that rented the instance is gone. With `lease.default` in
+the config file, `vastpp sync` gives every new usable instance a lease that
+long; extend it with `vastpp lease HOST DURATION` while you work.
+
+The end of the lease is stored on the instance, by its clock, in
+`/root/.vastpp/lease`, and shown in the instance's vast.ai label (in the
+dashboard and the vast.ai console). A container restart stops the timer;
+`vastpp sync` starts it again. A stopped instance can't destroy itself, but
+then it only bills its storage.
+
 ### push
 
 Run in a git repository, on a branch, after `vastpp sync`. It picks a host
@@ -148,6 +171,9 @@ extra_criteria = []                   # more search criteria, see below
 
 [rent]
 templates = []                        # hashes of templates to offer besides your own
+
+[lease]
+default = ""                          # lease sync gives new instances, e.g. "12h"; "" none
 ```
 
 `extra_criteria` takes criteria in the syntax of `vastai search offers` and adds

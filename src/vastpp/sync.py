@@ -43,7 +43,7 @@ from collections.abc import Iterable, Mapping, MutableMapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-from vastpp import api, config
+from vastpp import api, config, lease
 from vastpp.blocklist import BLOCKLIST_PATH, MachineBlock, add_bad_machines
 
 POLL_INTERVAL_S = 10
@@ -762,6 +762,12 @@ _HOST_LINE_RE = re.compile(r"^Host\s+(\S+)\s*$")
 _HOST_NAME_ID_RE = re.compile(r"^vast-(?:[a-z0-9]+-)?(\d+)$")
 
 
+def instance_id_of(host_name: str) -> int | None:
+    """The instance id in a host name made by host_name, or None."""
+    match = _HOST_NAME_ID_RE.match(host_name)
+    return int(match.group(1)) if match else None
+
+
 @dataclass(frozen=True)
 class RegisteredHost:
     """A Host block already present in the ssh config file, keyed elsewhere by id."""
@@ -982,6 +988,7 @@ def _sync(*, destroy: bool = True) -> int:
     names: list[str] = []
     bad_machines: dict[int, MachineBlock] = {}
     to_destroy: list[DoomedInstance] = []
+    usable: list[tuple[str, Mapping, SshEndpoint]] = []
     skipped = 0
     for inst in instances:
         iid = inst["id"]
@@ -1055,6 +1062,7 @@ def _sync(*, destroy: bool = True) -> int:
             name = host_name(inst)
             entries.append(render_host_entry(name, endpoint))
             names.append(name)
+            usable.append((name, inst, endpoint))
             if gpu_health is ProbeHealth.UNKNOWN:
                 print(
                     f"note: {iid} added but GPU health unverified "
@@ -1150,6 +1158,23 @@ def _sync(*, destroy: bool = True) -> int:
         print(f"No usable instances; {config_path} is empty.")
     if not changed:
         print(f"(no changes to {config_path})")
+
+    # A new instance gets the default lease; on the others this only restarts
+    # the timer of a lease they have, which a container restart stops.
+    default_lease = config.load().lease.default_seconds
+    lease.ensure_all(
+        (
+            name,
+            inst,
+            probe_ssh_cmd(
+                endpoint,
+                lease.remote_command(
+                    "ensure", 0 if inst["id"] in registered else default_lease
+                ),
+            ),
+        )
+        for name, inst, endpoint in usable
+    )
 
     if bad_machines:
         added = add_bad_machines(bad_machines)

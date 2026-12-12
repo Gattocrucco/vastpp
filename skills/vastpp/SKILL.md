@@ -15,17 +15,20 @@ alongside it for renting non-interactively. Read the source when this skill or
 | `vastpp`      | Dashboard: instances, monthly spend, credit runway, templates to rent with, cheapest suitable offers. Interactive rent/stop/start/destroy menu only on a TTY. |
 | `vastpp sync` | Probes every instance (SSH, GPU/CUDA, AVX, internet speed) and writes a `Host` entry per healthy box to the ssh config file (default `~/.ssh/config_vastpp`). Destroys and blocklists freshly rented duds. |
 | `vastpp push` | Pushes the current branch to `/workspace/<repo>` on a host and runs `.vastpp/bootstrap.sh` there. |
+| `vastpp lease` | Shows or sets when each instance destroys itself (a timer on the instance). |
 | `vastpp config` | Shows the config file's path and the settings in effect. |
 
-Typical flow: `vastpp` → rent with `vastai` → `vastpp sync` → `vastpp push` →
-work over `ssh` / `git push` → copy results → destroy with `vastai` →
-`vastpp sync`.
+Typical flow: `vastpp` → rent with `vastai` → `vastpp sync` →
+`vastpp lease <host> <time>` → `vastpp push` → work over `ssh` / `git push` →
+copy results → destroy with `vastai` → `vastpp sync`.
 
 ## Things to be careful about
 
 - DO NOT destroy instances you didn't rent, only destroy yours.
 - Cost: a cheap vm is one that costs 0.10 $/hour or less, something like 1 $/hour is expensive. Use the cheapest thing that fits, and destroy it when done. Ask for explicit permission before renting expensive stuff.
-    - If for some reason you need to keep something alive after using it (for example, if you ask the user "should I also run benchmark so-and-so on the same machine?"), estimate the value of keeping it on, the cost to keep it on, and set a safety wake-up timer to yourself that will remind you to destroy the machine if the user has not replied yet, balancing value-of-continuity and cost in deciding the timer length. Inform the user you left something running in the message.
+    - Right after `vastpp sync` registers your instance, set its lease to how long you expect to need it, plus a margin: `vastpp lease <host> 2h`. The instance destroys itself when the lease ends, even if your session dies; extend the lease while you work. `vastpp sync` may already have given it the default lease from the config, which is usually longer than needed.
+    - If you need to keep something alive after using it (for example, if you ask the user "should I also run benchmark so-and-so on the same machine?"), estimate the value of keeping it on and the cost to keep it on, and set the lease to balance them. Tell the user you left something running, and when its lease ends.
+    - Never extend or remove the lease of an instance you didn't rent.
 - Disk space: the dashboard prices offers with 32 GiB of disk unless the config
   says otherwise, which is typically plenty; consider if you need more when
   renting to avoid bad surprises later.
@@ -103,6 +106,20 @@ vastpp sync --no-destroy    # only report what it would destroy
 - Exit status 1 means at least one instance is not a usable host; the reasons are
   in the `note:` / `warning:` lines on stderr.
 - Concurrent runs serialize on a lock and wait for each other.
+
+## `vastpp lease`: the instance destroys itself when its lease ends
+
+```sh
+vastpp lease                 # time left on every host
+vastpp lease <host> 2h       # the lease ends 2 hours from now (12h, 1h30m, 2d)
+vastpp lease <host> off      # no lease
+```
+
+- The timer runs on the instance and deletes it with that instance's own key,
+  so it fires even if your session or this computer is gone.
+- The end shows in the instance's vast.ai label, so the dashboard lists it.
+- "its timer is NOT running" (e.g. after a container restart): set the lease
+  again, or run `vastpp sync`, to start it.
 
 ## `vastpp push`: push the repo and bootstrap
 
