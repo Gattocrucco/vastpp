@@ -205,6 +205,69 @@ strict, any other key is an error:
 vastpp. Install it with `make install-skill`, or
 `cp -r skills/vastpp ~/.claude/skills/`.
 
+## Similar tools
+
+Of the thirty or so vast.ai tools on PyPI in December 2026, these overlap most
+with vastpp:
+
+- [gpubox](https://github.com/tridao/gpubox) rents GPU machines for CI and
+  development on vast.ai and several other clouds. It checks each one (GPU
+  model and memory, CUDA, a matrix multiplication), replaces those that fail,
+  and keeps failed machines out for a while. It can write ssh config entries,
+  and an instance destroys itself when its lease ends.
+- [vastly](https://github.com/seamus-fallows/vastly) connects to instances you already
+  rented: an ssh config entry for each, your repository cloned and set up
+  there, and your editor opened on it. It doesn't rent or check instances.
+- [gpuhire](https://github.com/SERGIUSH-UA/gpuhire) runs jobs on vast.ai and other
+  services. Before using a vast.ai machine it measures what the machine
+  really offers (CPU and memory limits, free GPU memory, download speed), and
+  bans bad machines for a time that depends on the failure.
+- [gpu4agents](https://github.com/jambuai/gpu4agents) lets coding agents rent
+  GPUs on vast.ai, RunPod or Lambda to serve models or run jobs, through a
+  skill and MCP tools, and stops idle instances.
+- [rungpu](https://pypi.org/project/rungpu/) runs a single job on the
+  cheapest suitable vast.ai offer: it uploads your code, runs it, fetches the
+  results and destroys the instance.
+- [dstack](https://github.com/dstackai/dstack) and
+  [SkyPilot](https://github.com/skypilot-org/skypilot) run workloads on many clouds,
+  vast.ai among them.
+
+vastpp is for interactive work on vast.ai machines. What it adds:
+
+- Offer filters for what goes wrong on cheap machines: CPUs without AVX, slow
+  PCIe, and the bandwidth left to each renter of a machine shared by several.
+- After renting, the instance's own internet speed and latency are measured
+  from the instance, along with the GPU and CUDA checks; a new instance that
+  fails is destroyed and its machine blocklisted.
+- From a checked instance to working code: an ssh `Host` entry, then
+  `vastpp push` sends your repository with git and runs its bootstrap script.
+- A dashboard with your spend, how long your credit lasts, and the cheapest
+  offers that pass the filters.
+- A Claude Code skill.
+- Your account's API key stays on your computer; an instance only ever uses
+  its own key, to destroy itself.
+
+## Acknowledgements
+
+Some of vastpp's features follow other tools:
+
+- The lease follows [gpubox](https://github.com/tridao/gpubox): a timer on the
+  instance reads when the lease ends from a file, deletes the instance with
+  the key vast.ai gives each container, and the instance's label shows the
+  end. [rungpu](https://pypi.org/project/rungpu/),
+  [gpuhire](https://github.com/SERGIUSH-UA/gpuhire) and
+  [vastsparks](https://github.com/kristopolous/spark-vast) also destroy instances
+  from within with that key.
+- Pinning host keys per instance with ssh's `HostKeyAlias` comes from
+  [vastly](https://github.com/seamus-fallows/vastly).
+- Excluding blocklisted machines in the offer search itself, with
+  `machine_id notin [...]`, comes from
+  [gpu4agents](https://github.com/jambuai/gpu4agents) and
+  [gpuhire](https://github.com/SERGIUSH-UA/gpuhire).
+- Giving up at once on an instance whose container fails to start, from the
+  error vast.ai reports while it boots, comes from
+  [snakemake-executor-plugin-vastai](https://github.com/bards-ai/snakemake-executor-plugin-vastai).
+
 ## License
 
 [MIT](LICENSE)
