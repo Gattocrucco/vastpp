@@ -49,8 +49,9 @@ build-backend = "uv_build"
 exclude-newer = "1 week"
 
 [tool.uv.build-backend]
-# a stray ruff cache in the package dir would otherwise ship in the wheel
-wheel-exclude = ["**/.ruff_cache"]
+# stray caches and macOS metadata in the package dir would otherwise ship in
+# the wheel (the skill in src/vastpp/claude_skill is copied whole)
+wheel-exclude = ["**/.ruff_cache", "**/.DS_Store"]
 
 [tool.ruff]
 src = ["src"]

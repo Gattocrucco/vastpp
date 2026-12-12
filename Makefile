@@ -39,22 +39,10 @@ install-tool:
 	uv export -q --frozen --no-dev --no-emit-project --no-hashes -o "$$tmp/constraints.txt"; \
 	uv tool install --force --compile-bytecode --python $(PYTHON) --constraints "$$tmp/constraints.txt" "$$tmp"/*.whl
 
-# Only git-tracked files are copied, so editor and OS junk stays out. The skill
-# dir is swapped in whole, so files deleted here don't linger in the installed
-# copy, and Claude Code (which watches the dir live) never sees it half-copied.
-# The previous copy is moved into the temp dir and removed along with it.
+# The skill ships in the package, in src/vastpp/claude_skill: this installs it
+# from the working tree, as `vastpp skill install` does from an installed vastpp.
 install-skill:
-	mkdir -p "$(SKILLS_DIR)"
-	@set -e; tmp=$$(mktemp -d); trap 'rm -rf "$$tmp"' EXIT; \
-	for f in $$(git ls-files skills/$(SKILL)); do \
-		d="$$tmp/new/$${f#skills/}"; \
-		mkdir -p "$$(dirname "$$d")"; \
-		cp "$$f" "$$d"; \
-	done; \
-	test -f "$$tmp/new/$(SKILL)/SKILL.md" || { echo "no git-tracked skills/$(SKILL)/SKILL.md" >&2; exit 1; }; \
-	echo "skill $(SKILL) -> $(SKILLS_DIR)/$(SKILL)"; \
-	if [ -e "$(SKILLS_DIR)/$(SKILL)" ]; then mv "$(SKILLS_DIR)/$(SKILL)" "$$tmp/old"; fi; \
-	mv "$$tmp/new/$(SKILL)" "$(SKILLS_DIR)/"
+	uv run --frozen vastpp skill install --dir "$(SKILLS_DIR)"
 
 uninstall:
 	-uv tool uninstall vastpp

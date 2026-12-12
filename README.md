@@ -201,9 +201,10 @@ strict, any other key is an error:
 
 ## Claude Code skill
 
-[`skills/vastpp/SKILL.md`](skills/vastpp/SKILL.md) teaches Claude Code to use
-vastpp. Install it with `make install-skill`, or
-`cp -r skills/vastpp ~/.claude/skills/`.
+A [skill](src/vastpp/claude_skill/SKILL.md) that teaches Claude Code to use
+vastpp comes with it. `vastpp skill install` installs it as
+`~/.claude/skills/vastpp` (`--dir` for another skills directory). Run it again
+after upgrading vastpp; delete the directory to remove the skill.
 
 ## Similar tools
 
