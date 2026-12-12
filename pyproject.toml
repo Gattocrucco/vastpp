@@ -20,6 +20,13 @@ dev = ["pytest"]
 requires = ["uv_build>=0.13.6,<0.14.0"]
 build-backend = "uv_build"
 
+[tool.uv]
+# Dependency cooldown: resolve only versions published at least this long ago,
+# so a freshly released (or hijacked) version can't reach us before it has had
+# time to be noticed. Here rather than in a user uv config, so CI and everyone
+# else lock the same way. Keep it equal to `cooldown_days` in prek.toml.
+exclude-newer = "1 week"
+
 [tool.uv.build-backend]
 # a stray ruff cache in the package dir would otherwise ship in the wheel
 wheel-exclude = ["**/.ruff_cache"]
