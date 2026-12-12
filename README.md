@@ -149,7 +149,7 @@ It refuses if `/workspace/<repo>` already exists; `--replace` deletes it first.
 Later, push more commits with `git push <host>:/workspace/<repo> <branch>`.
 
 `.vastpp/bootstrap.sh` typically creates the environment and installs the
-project. See [`examples/bootstrap.sh`](examples/bootstrap.sh).
+project. See [`examples/bootstrap.sh`](https://github.com/Gattocrucco/vastpp/blob/main/examples/bootstrap.sh).
 
 ## Configuration
 
@@ -201,7 +201,7 @@ strict, any other key is an error:
 
 ## Claude Code skill
 
-A [skill](src/vastpp/claude_skill/SKILL.md) that teaches Claude Code to use
+A [skill](https://github.com/Gattocrucco/vastpp/blob/main/src/vastpp/claude_skill/SKILL.md) that teaches Claude Code to use
 vastpp comes with it. `vastpp skill install` installs it as
 `~/.claude/skills/vastpp` (`--dir` for another skills directory). Run it again
 after upgrading vastpp; delete the directory to remove the skill.
@@ -271,4 +271,4 @@ Some of vastpp's features follow other tools:
 
 ## License
 
-[MIT](LICENSE)
+[MIT](https://github.com/Gattocrucco/vastpp/blob/main/LICENSE)
