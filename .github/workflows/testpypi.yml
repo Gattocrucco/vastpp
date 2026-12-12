@@ -1,0 +1,115 @@
+# A dry run of the release, started by hand: builds the current branch as a dev
+# version, publishes it to TestPyPI with trusted publishing (from the
+# `testpypi` environment), and checks it installs from there. It neither
+# tags nor creates a GitHub release.
+
+name: testpypi
+permissions: {}
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install uv
+        uses: ./.github/actions/setup-uv
+        with:
+          enable-cache: false
+
+      - name: Make the version unique
+        id: version
+        # TestPyPI takes each version once: X.Y.Z.devN, N the run number
+        env:
+          RUN: ${{ github.run_number }}
+        run: |
+          version="$(uv version --short).dev$RUN"
+          uv version --frozen "$version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Build the wheel and sdist
+        run: make build
+
+      - name: Check them
+        run: make check-dist
+
+      - name: Save them
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist
+          path: dist
+          if-no-files-found: error
+
+  publish:
+    name: publish to TestPyPI
+    needs: [build]
+    runs-on: ubuntu-latest
+    environment:
+      name: testpypi
+      url: https://test.pypi.org/project/vastpp/${{ needs.build.outputs.version }}/
+    permissions:
+      # the OIDC token TestPyPI trusts; this job runs none of the project's code
+      id-token: write
+    steps:
+      - name: Get the wheel and sdist
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist
+          path: dist
+
+      - name: Publish them
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+        with:
+          repository-url: https://test.pypi.org/legacy/
+
+  verify:
+    name: install from TestPyPI
+    needs: [build, publish]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install uv
+        uses: ./.github/actions/setup-uv
+        with:
+          enable-cache: false
+
+      - name: Download the wheel from TestPyPI
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+        # Only the wheel comes from TestPyPI, where anyone can upload any
+        # name: its dependencies come from PyPI. The index may lag behind the
+        # upload for a few minutes.
+        run: |
+          mkdir wheel
+          for attempt in 1 2 3 4 5 6 7 8 9 10; do
+            if url=$(curl -fsS "https://test.pypi.org/pypi/vastpp/$VERSION/json" |
+                jq -er '.urls[] | select(.packagetype == "bdist_wheel") | .url'); then
+              break
+            fi
+            echo "attempt $attempt failed, retrying in 30 s"
+            sleep 30
+          done
+          test -n "$url"
+          curl -fsSL -o "wheel/vastpp-$VERSION-py3-none-any.whl" "$url"
+
+      - name: Install it and run it
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          got=$(uvx --no-config --from "./wheel/vastpp-$VERSION-py3-none-any.whl" vastpp --version)
+          echo "installed: $got"
+          test "$got" = "vastpp $VERSION"
