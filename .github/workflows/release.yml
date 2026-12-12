@@ -1,0 +1,153 @@
+# Publishes a release when its tag is pushed (see `make help`): checks the tag,
+# runs CI on it, builds, publishes to PyPI with trusted publishing (no token:
+# PyPI trusts this workflow, in the `pypi` environment), creates the GitHub
+# release, and checks the release installs from PyPI.
+
+name: release
+permissions: {}
+
+on:
+  push:
+    # every tag, not just v*: only release tags are to be pushed, so another
+    # tag fails the check below instead of being silently ignored
+    tags:
+      - "**"
+
+jobs:
+  check:
+    name: check the tag
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.check.outputs.version }}
+      title: ${{ steps.check.outputs.title }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # the whole history and every tag, as they are on GitHub, for the
+          # check: with fetch-depth 0 the pushed tag stays annotated
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Install uv
+        uses: ./.github/actions/setup-uv
+        with:
+          enable-cache: false
+
+      - name: Check it's a release tag
+        id: check
+        env:
+          TAG: ${{ github.ref_name }}
+        run: .github/scripts/check-release-tag.sh "$TAG" >> "$GITHUB_OUTPUT"
+
+  ci:
+    needs: [check]
+    permissions:
+      contents: read
+    uses: ./.github/workflows/ci.yml
+
+  build:
+    needs: [check]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install uv
+        uses: ./.github/actions/setup-uv
+        with:
+          enable-cache: false
+
+      - name: Build the wheel and sdist
+        run: make build
+
+      - name: Check them
+        run: make check-dist
+
+      - name: Save them
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist
+          path: dist
+          if-no-files-found: error
+
+  publish:
+    name: publish to PyPI
+    needs: [check, ci, build]
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/project/vastpp/${{ needs.check.outputs.version }}/
+    permissions:
+      # the OIDC token PyPI trusts; this job runs none of the project's code
+      id-token: write
+    steps:
+      - name: Get the wheel and sdist
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist
+          path: dist
+
+      - name: Publish them
+        # also uploads attestations of where they were built
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+
+  github-release:
+    name: create the GitHub release
+    needs: [check, publish]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Get the wheel and sdist
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist
+          path: dist
+
+      - name: Create the release
+        # the notes list the PRs merged since the previous release, grouped as
+        # in .github/release.yml
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+          TITLE: ${{ needs.check.outputs.title }}
+        run: gh release create "$TAG" --verify-tag --title "$TITLE" --generate-notes dist/*
+
+  verify:
+    name: install from PyPI
+    needs: [check, publish]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install uv
+        uses: ./.github/actions/setup-uv
+        with:
+          enable-cache: false
+
+      - name: Install the release from PyPI and run it
+        env:
+          VERSION: ${{ needs.check.outputs.version }}
+        # PyPI's index may lag behind the upload for a few minutes.
+        # --no-config: the project's dependency cooldown must not hide the
+        # release just published.
+        run: |
+          for attempt in 1 2 3 4 5 6 7 8 9 10; do
+            if got=$(uvx --no-config --refresh --from "vastpp==$VERSION" vastpp --version); then
+              break
+            fi
+            echo "attempt $attempt failed, retrying in 30 s"
+            sleep 30
+          done
+          echo "installed: ${got:-nothing}"
+          test "$got" = "vastpp $VERSION"
