@@ -17,7 +17,7 @@ Command-line helpers for renting and using GPU machines on
 - **`vastpp lease`**: a timer on each instance that destroys it when its lease
   ends, so a forgotten instance stops billing even if your computer is off.
 
-Linux and macOS only. Needs Python 3.11 or later.
+Linux and macOS only. Needs Python 3.14 or later.
 
 ## Install
 

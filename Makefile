@@ -1,13 +1,14 @@
 # Install vastpp as a uv tool, with the dependency versions pinned in uv.lock,
 # and its Claude Code skill.
 #
-# Override the tool's Python with `make install PYTHON=3.13`, and the skills
+# Override the tool's Python with `make install PYTHON=3.15`, and the skills
 # destination with `make install SKILLS_DIR=...`.
 
-# Python for the tool environment. Pinned because the newest Python may lack
-# wheels for locked dependencies (e.g. pillow 12.2.0 has none for 3.15), which
-# breaks the install where uv may only use wheels (`no-build = true`).
-PYTHON ?= 3.14
+# Python for the tool environment, the one in .python-version, which also sets
+# the development environment's and CI's. Pinned because the newest Python may
+# lack wheels for locked dependencies (e.g. pillow 12.2.0 has none for 3.15),
+# which breaks the install where uv may only use wheels (`no-build = true`).
+PYTHON ?= $(shell cat .python-version)
 
 # Claude Code loads the skills in this dir in every session.
 SKILLS_DIR ?= $(HOME)/.claude/skills
