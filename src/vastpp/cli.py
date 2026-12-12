@@ -14,6 +14,7 @@ Defaults come from the config file (see `vastpp config`), flags override them.
 
 import argparse
 import sys
+from importlib import metadata
 
 from vastpp import api, config, dashboard, lease, push, sync
 
@@ -22,6 +23,9 @@ def build_parser(cfg: config.Config) -> argparse.ArgumentParser:
     raw = argparse.RawDescriptionHelpFormatter
     parser = argparse.ArgumentParser(
         prog="vastpp", description=__doc__, formatter_class=raw
+    )
+    parser.add_argument(
+        "--version", action="version", version=f"%(prog)s {metadata.version('vastpp')}"
     )
     parser.add_argument(
         "--num-gpus",
