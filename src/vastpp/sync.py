@@ -39,7 +39,7 @@ import subprocess
 import sys
 import tempfile
 import time
-from collections.abc import Mapping, MutableMapping, Sequence
+from collections.abc import Iterable, Mapping, MutableMapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -66,6 +66,17 @@ DESTROY_MAX_AGE_S = 3600
 # Whole-sync mutex (see _hold_lock): lives in the per-user state dir next to the
 # blocklist, so a dev checkout and the installed tool share one lock.
 LOCK_PATH = config.STATE_DIR / "sync.lock"
+
+# Each instance's host key is pinned under an alias of its own instead of its
+# address: vast.ai reuses IP:port across rentals, so keys filed by address would
+# clash all the time, and a restarted instance may get a new address. The first
+# connection, sync's own SSH probe, records the key (trust on first use); later
+# ones must present the same, so a stale Host entry or a man in the middle can't
+# pass for the box. The file lives in the state dir, not in ~/.ssh: ssh only
+# reads it for these Host entries, and nothing in it can run code.
+KNOWN_HOSTS_PATH = config.STATE_DIR / "known_hosts"
+HOST_KEY_CHANGED = "host key changed"
+_KNOWN_HOSTS_ALIAS_RE = re.compile(r"^vastpp-(\d+)\s")
 
 
 def fetch_instances() -> tuple[dict, ...]:
@@ -117,36 +128,62 @@ def destroy_instances(ids: Sequence[int]) -> DestroyOutcome:
 
 @dataclass(frozen=True)
 class SshEndpoint:
-    """A directly reachable SSH endpoint (host:port) for an instance."""
+    """A directly reachable SSH endpoint (host:port) of an instance."""
 
     ip: str
     port: int
+    instance_id: int
+
+
+def host_key_alias(instance_id: int) -> str:
+    return f"vastpp-{instance_id}"
+
+
+def ssh_config_arg(value: str) -> str:
+    """Quote an argument for an ssh config line (or -o) if it has whitespace."""
+    return f'"{value}"' if any(c.isspace() for c in value) else value
+
+
+def tilde_path(path: Path) -> str:
+    """path with the home dir written as ~, which ssh expands back."""
+    try:
+        return f"~/{path.relative_to(Path.home())}"
+    except ValueError:
+        return str(path)
+
+
+def host_key_options(instance_id: int) -> tuple[tuple[str, str], ...]:
+    """The ssh options that pin an instance's host key (see KNOWN_HOSTS_PATH)."""
+    return (
+        ("HostKeyAlias", host_key_alias(instance_id)),
+        ("StrictHostKeyChecking", "accept-new"),
+        ("UserKnownHostsFile", ssh_config_arg(tilde_path(KNOWN_HOSTS_PATH))),
+        ("GlobalKnownHostsFile", "/dev/null"),
+        # plain aliases, which prune_known_hosts reads
+        ("HashKnownHosts", "no"),
+        # no rewriting of the file by ssh behind prune_known_hosts's back
+        ("UpdateHostKeys", "no"),
+        # hushes "Permanently added ..." on the first connection
+        ("LogLevel", "ERROR"),
+    )
 
 
 def probe_ssh_cmd(endpoint: SshEndpoint, remote: str) -> list[str]:
-    """Build the ssh command both probes share, differing only in `remote`.
+    """Build the ssh command the probes share, differing only in `remote`.
 
-    vast.ai recycles a host's public IP:port across rentals, so the host key for
-    a given endpoint legitimately changes all the time. With normal host-key
-    checking that surfaces as "Host key verification failed" -> the probe reads a
-    perfectly good box as unreachable, and (with auto-destroy) a healthy
-    newly-rented instance gets destroyed over a stale local known_hosts entry. So
-    the probe disables host-key checking and keeps known_hosts out of it entirely:
-    it is judging the box itself, not authenticating a persistent identity.
+    It checks the host key as the Host entries do (host_key_options), so the
+    first probe of an instance is what pins its key.
     """
     identity = config.load().ssh.identity_path
     return [
         "ssh",
         "-o",
         "BatchMode=yes",
-        "-o",
-        "StrictHostKeyChecking=no",
-        "-o",
-        "UserKnownHostsFile=/dev/null",
-        "-o",
-        "GlobalKnownHostsFile=/dev/null",
-        "-o",
-        "LogLevel=ERROR",
+        *(
+            arg
+            for key, value in host_key_options(endpoint.instance_id)
+            for arg in ("-o", f"{key}={value}")
+        ),
         "-o",
         f"ConnectTimeout={SSH_CONNECT_TIMEOUT_S}",
         *(("-i", str(identity)) if identity is not None else ()),
@@ -157,18 +194,24 @@ def probe_ssh_cmd(endpoint: SshEndpoint, remote: str) -> list[str]:
     ]
 
 
-def ssh_probe(endpoint: SshEndpoint) -> bool:
-    """Return True if SSH connects and runs `true` successfully against endpoint."""
+def ssh_probe(endpoint: SshEndpoint) -> str | None:
+    """Why SSH can't run `true` on endpoint ("no ssh", HOST_KEY_CHANGED), or None."""
     try:
         result = subprocess.run(
             probe_ssh_cmd(endpoint, "true"),
             capture_output=True,
+            text=True,
             check=False,
             timeout=SSH_CONNECT_TIMEOUT_S + 10,
         )
     except subprocess.TimeoutExpired:
-        return False
-    return result.returncode == 0
+        return "no ssh"
+    if result.returncode == 0:
+        return None
+    # ssh's own banner when the key differs from the pinned one
+    if "REMOTE HOST IDENTIFICATION HAS CHANGED" in result.stderr:
+        return HOST_KEY_CHANGED
+    return "no ssh"
 
 
 class ProbeHealth(enum.Enum):
@@ -565,6 +608,7 @@ def instance_pending_reason(
     inst: Mapping,
     gpu_status: MutableMapping[int, ProbeResult],
     net_status: MutableMapping[int, ProbeResult],
+    ssh_failures: MutableMapping[int, str],
 ) -> str | None:
     """Return why an instance is not yet resolved, or None once it is.
 
@@ -574,7 +618,8 @@ def instance_pending_reason(
     BAD at either stage is terminal (sync blocklists, and skips or destroys).
     An UNKNOWN verdict keeps polling in case the blip was transient; either way
     the box is still added at the deadline since SSH works. gpu_status /
-    net_status cache the latest probe results per instance id.
+    net_status cache the latest probe results per instance id, ssh_failures why
+    the latest SSH probe failed.
     """
     if api.require_field(inst, "cur_state") == "stopped":
         return None
@@ -586,8 +631,11 @@ def instance_pending_reason(
     if endpoint is None:
         return None if boot_error(inst) else "no address"
     if gpu_prev is None or gpu_prev.health is ProbeHealth.UNKNOWN:
-        if not ssh_probe(endpoint):
-            return "no ssh"
+        if (failure := ssh_probe(endpoint)) is not None:
+            ssh_failures[iid] = failure
+            # waiting won't bring back the pinned key
+            return None if failure == HOST_KEY_CHANGED else failure
+        ssh_failures.pop(iid, None)
         gpu_prev = gpu_probe(endpoint)
         gpu_status[iid] = gpu_prev
         if gpu_prev.health is ProbeHealth.UNKNOWN:
@@ -605,24 +653,27 @@ def instance_pending_reason(
 
 
 def fetch_instances_until_ready() -> tuple[
-    tuple[dict, ...], dict[int, ProbeResult], dict[int, ProbeResult]
+    tuple[dict, ...], dict[int, ProbeResult], dict[int, ProbeResult], dict[int, str]
 ]:
     deadline = time.monotonic() + POLL_TIMEOUT_S
     interval = POLL_INTERVAL_S
     gpu_status: dict[int, ProbeResult] = {}
     net_status: dict[int, ProbeResult] = {}
+    ssh_failures: dict[int, str] = {}
     while True:
         instances = fetch_instances()
         pending = [
             (inst["id"], reason)
             for inst in instances
-            if (reason := instance_pending_reason(inst, gpu_status, net_status))
+            if (
+                reason := instance_pending_reason(
+                    inst, gpu_status, net_status, ssh_failures
+                )
+            )
             is not None
         ]
-        if not pending:
-            return instances, gpu_status, net_status
-        if time.monotonic() >= deadline:
-            return instances, gpu_status, net_status
+        if not pending or time.monotonic() >= deadline:
+            return instances, gpu_status, net_status, ssh_failures
         ids = ", ".join(f"{iid} ({reason})" for iid, reason in pending)
         print(f"waiting for instances: {ids}", file=sys.stderr)
         time.sleep(interval)
@@ -664,6 +715,7 @@ def describe_problem(
     gpu_result: ProbeResult | None,
     net_result: ProbeResult | None,
     endpoint: SshEndpoint | None,
+    ssh_failure: str | None = None,
 ) -> str:
     """One-line reason an instance is not a usable host (for logs)."""
     if gpu_result is not None and gpu_result.health is ProbeHealth.BAD:
@@ -677,6 +729,12 @@ def describe_problem(
         if error := boot_error(inst):
             return f"failed to start ({error})"
         return "has no direct 22/tcp mapping"
+    if ssh_failure == HOST_KEY_CHANGED:
+        return (
+            "presented another host key than when first reached; if you know "
+            f"why, forget the old one: ssh-keygen -R {host_key_alias(inst['id'])} "
+            f"-f {ssh_config_arg(tilde_path(KNOWN_HOSTS_PATH))}"
+        )
     return "did not respond to SSH"
 
 
@@ -695,7 +753,7 @@ def direct_ssh_endpoint(inst: Mapping) -> SshEndpoint | None:
     host_port = mapped[0]["HostPort"]
     if not host_port:
         return None
-    return SshEndpoint(ip=ip, port=int(host_port))
+    return SshEndpoint(ip=ip, port=int(host_port), instance_id=inst["id"])
 
 
 # A generated Host line plus the trailing instance id in its name. gpu_slug only
@@ -750,27 +808,23 @@ def parse_existing_config(text: str) -> dict[int, RegisteredHost]:
 def render_host_entry(name: str, endpoint: SshEndpoint) -> str:
     """Render the ssh config Host block for a usable instance.
 
-    Disables host-key checking and routes known_hosts to /dev/null, matching the
-    probe: vast.ai recycles IP:port across rentals so host keys change constantly,
-    and these are throwaway compute boxes -- strict checking just trips "host key
-    changed" on every reused endpoint without adding real security. LogLevel ERROR
-    hushes the per-connection "Permanently added" warning that /dev/null would
-    otherwise print on every connect. Without ssh.identity_file there is no
+    The host key is checked against the one pinned for the instance, as the
+    probe does (host_key_options). Without ssh.identity_file there is no
     IdentityFile line, so ssh picks the key as it would for any other host.
     """
     identity = config.load().ssh.identity_file
-    if any(c.isspace() for c in identity):
-        identity = f'"{identity}"'
-    return (
-        f"Host {name}\n"
-        f"    HostName {endpoint.ip}\n"
-        f"    Port {endpoint.port}\n"
-        f"    User root\n"
-        + (f"    IdentityFile {identity}\n" if identity else "")
-        + "    StrictHostKeyChecking no\n"
-        "    UserKnownHostsFile /dev/null\n"
-        "    LogLevel ERROR\n"
+    lines = (
+        f"Host {name}",
+        f"    HostName {endpoint.ip}",
+        f"    Port {endpoint.port}",
+        "    User root",
+        *((f"    IdentityFile {ssh_config_arg(identity)}",) if identity else ()),
+        *(
+            f"    {key} {value}"
+            for key, value in host_key_options(endpoint.instance_id)
+        ),
     )
+    return "\n".join(lines) + "\n"
 
 
 def build_content(entries: Sequence[str]) -> str:
@@ -822,6 +876,29 @@ def write_config(path: Path, new_content: str) -> bool:
         )
         sys.exit(2)
     return True
+
+
+def prune_known_hosts(instance_ids: Iterable[int]) -> None:
+    """Forget the pinned host keys of instances that no longer exist.
+
+    Lines that aren't vastpp's own are kept. An ssh connection that adds a key
+    while this rewrites the file may lose it, which only means trusting that
+    box's key on first use once more.
+    """
+    try:
+        text = KNOWN_HOSTS_PATH.read_text()
+    except FileNotFoundError:
+        return
+    alive = set(instance_ids)
+    kept = (
+        line
+        for line in text.splitlines(keepends=True)
+        if not (
+            (match := _KNOWN_HOSTS_ALIAS_RE.match(line))
+            and int(match.group(1)) not in alive
+        )
+    )
+    write_config(KNOWN_HOSTS_PATH, "".join(kept))
 
 
 @dataclass(frozen=True)
@@ -891,7 +968,8 @@ def _sync(*, destroy: bool = True) -> int:
     Must be called with _hold_lock() held (via sync); it mutates shared state.
     """
     config_path = config.load().ssh.config_path
-    instances, gpu_status, net_status = fetch_instances_until_ready()
+    instances, gpu_status, net_status, ssh_failures = fetch_instances_until_ready()
+    prune_known_hosts(inst["id"] for inst in instances)
 
     try:
         old_config = config_path.read_text() if config_path.exists() else ""
@@ -911,6 +989,7 @@ def _sync(*, destroy: bool = True) -> int:
         gpu_result = gpu_status.get(iid)
         gpu_health = gpu_result.health if gpu_result else None
         net_result = net_status.get(iid)
+        ssh_failure = ssh_failures.get(iid)
 
         # The API handed us an SSH address but the box never accepted a connection
         # within the poll window. gpu_result is None only when ssh_probe never
@@ -993,7 +1072,7 @@ def _sync(*, destroy: bool = True) -> int:
             continue
 
         # Not a usable host this run.
-        reason = describe_problem(inst, gpu_result, net_result, endpoint)
+        reason = describe_problem(inst, gpu_result, net_result, endpoint, ssh_failure)
         skipped += 1
 
         if iid in registered:
@@ -1038,7 +1117,9 @@ def _sync(*, destroy: bool = True) -> int:
             # established host -- or any box old enough to predate a lost
             # ssh config -- is never punished. setdefault preserves a more
             # specific GPU verdict already recorded for this machine this run.
-            if ssh_failed:
+            # A changed host key isn't held against the machine: it may as well
+            # be someone in between.
+            if ssh_failed and ssh_failure != HOST_KEY_CHANGED:
                 bad_machines.setdefault(
                     api.require_field(inst, "machine_id"),
                     MachineBlock(

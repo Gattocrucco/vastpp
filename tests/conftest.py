@@ -10,6 +10,7 @@ def isolated_paths(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "STATE_DIR", tmp_path / "state")
     monkeypatch.setattr(blocklist, "BLOCKLIST_PATH", tmp_path / "state" / "bl.json")
     monkeypatch.setattr(sync, "LOCK_PATH", tmp_path / "state" / "sync.lock")
+    monkeypatch.setattr(sync, "KNOWN_HOSTS_PATH", tmp_path / "state" / "known_hosts")
     config.load.cache_clear()
     yield
     config.load.cache_clear()

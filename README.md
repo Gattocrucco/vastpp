@@ -93,9 +93,12 @@ initialisation, AVX) and download at 200 Mbps or more with at most 250 ms
 latency. The internet check runs on the instance itself, against Cloudflare's
 speed test and PyPI.
 
-- A usable instance gets a `Host vast-<gpu>-<id>` entry: user `root`, host-key
-  checking off (vast.ai reuses addresses across rentals, so host keys change
-  all the time).
+- A usable instance gets a `Host vast-<gpu>-<id>` entry, with user `root`. Its
+  host key is pinned to the instance, not to its address, which vast.ai reuses
+  across rentals: sync's first connection records it in
+  `$XDG_STATE_HOME/vastpp/known_hosts`, and later connections must present the
+  same key, even if the address changes. sync forgets the keys of instances
+  that no longer exist.
 - An instance that fails and was rented in the last hour, with no `Host` entry
   yet, is destroyed (unless `--no-destroy`) and its machine blocklisted.
 - An instance that already had a `Host` entry is never destroyed or dropped

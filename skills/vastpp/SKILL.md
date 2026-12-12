@@ -90,8 +90,10 @@ vastpp sync --no-destroy    # only report what it would destroy
 - Polls booting instances for up to 5 minutes, plus probe time: give it a
   ~10 minute Bash timeout or run it in the background.
 - Each healthy box becomes `Host vast-<gpuslug>-<id>` (`vast-<id>` without a GPU)
-  in the ssh config file, which `~/.ssh/config` includes. User `root`,
-  host-key checking off (vast.ai recycles IP:port). List hosts with
+  in the ssh config file, which `~/.ssh/config` includes. User `root`; the
+  host key is pinned per instance, so "REMOTE HOST IDENTIFICATION HAS CHANGED"
+  means a different server answered: stop and tell the user, don't remove the
+  pin yourself. List hosts with
   `grep '^Host ' ~/.ssh/config_vastpp` (or the `ssh.config_file` from the config).
 - A fresh rental (no previous `Host` entry, under 1 h old) that fails (no SSH,
   broken GPU/CUDA, no AVX, internet under 200 Mbps or over 250 ms latency) is
