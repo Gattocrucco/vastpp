@@ -31,6 +31,7 @@ help:
 	@echo "  make diffcov       coverage of the lines changed since DIFF_BASE (origin/main)"
 	@echo "  make update-deps   bump hooks, GitHub Actions and uv.lock, with cooldown"
 	@echo "  make build         build the wheel and sdist into dist/"
+	@echo "  make check-dist    check what's in dist/ (metadata, and the wheel runs)"
 	@echo
 	@echo "Install from this working tree:"
 	@echo "  make install        the vastpp command and the Claude Code skill"
@@ -92,6 +93,16 @@ build:
 	# remove stale artifacts, which would be published along
 	rm -fr dist
 	uv build
+
+# Checks the built dist/: the metadata checks of PyPI, and that the wheel
+# installs and runs, reporting the version in pyproject.toml.
+.PHONY: check-dist
+check-dist:
+	uv run twine check --strict dist/*
+	@version=$$(uv version --short); \
+	got=$$(uv run --isolated --no-project --with "dist/vastpp-$$version-py3-none-any.whl" vastpp --version); \
+	echo "the wheel says: $$got"; \
+	test "$$got" = "vastpp $$version" || { echo "expected: vastpp $$version" >&2; exit 1; }
 
 
 ################# INSTALL #################
