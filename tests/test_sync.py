@@ -73,3 +73,42 @@ def test_write_config(tmp_path):
     assert path.read_text() == "a\n"
     assert path.stat().st_mode & 0o777 == 0o600
     assert not sync.write_config(path, "a\n")
+
+
+MANIFEST_ERROR = (
+    "Error response from daemon: manifest for vastai/base-image:nope not found: "
+    "manifest unknown: manifest unknown\n"
+)
+# as vast.ai reports an instance whose image can't be pulled, 14 s after renting
+BOOTING_BAD_IMAGE = {
+    "id": 1,
+    "cur_state": "running",
+    "actual_status": "loading",
+    "public_ipaddr": "1.2.3.4",
+    "status_msg": MANIFEST_ERROR,
+}
+
+
+def test_boot_error():
+    assert sync.boot_error({"status_msg": MANIFEST_ERROR}) == MANIFEST_ERROR.strip()
+    long = sync.boot_error({"status_msg": "Error response from daemon: " + "x" * 300})
+    assert len(long) == sync.BOOT_ERROR_MAX_CHARS and long.endswith("…")
+    assert sync.boot_error({"status_msg": "success, running vastai/base-image"}) is None
+    assert sync.boot_error({"status_msg": None}) is None
+    assert sync.boot_error({}) is None
+
+
+def test_failed_boot_resolves_at_once():
+    reason = sync.instance_pending_reason(BOOTING_BAD_IMAGE, {}, {})
+    assert reason is None
+    problem = sync.describe_problem(BOOTING_BAD_IMAGE, None, None, None)
+    assert problem == f"failed to start ({MANIFEST_ERROR.strip()})"
+    booting = BOOTING_BAD_IMAGE | {"status_msg": None}
+    assert sync.instance_pending_reason(booting, {}, {}) == "no address"
+
+
+def test_boot_error_ignored_once_reachable(monkeypatch):
+    # a box that came up despite an old error message gets probed as usual
+    monkeypatch.setattr(sync, "ssh_probe", lambda endpoint: False)
+    up = BOOTING_BAD_IMAGE | {"ports": {"22/tcp": [{"HostPort": "4000"}]}}
+    assert sync.instance_pending_reason(up, {}, {}) == "no ssh"

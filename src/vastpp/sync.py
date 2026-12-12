@@ -540,6 +540,27 @@ def local_internet_ok() -> bool:
     return False
 
 
+BOOT_ERROR_MAX_CHARS = 160
+
+
+def boot_error(inst: Mapping) -> str | None:
+    """Docker's error starting the container, as vast.ai reports it, or None.
+
+    vast.ai puts it in status_msg within seconds (e.g. "Error response from
+    daemon: manifest for <image> not found: manifest unknown"), while the
+    instance stays "loading" with no ports; it only stops the instance minutes
+    later. Callers only look at it while the instance has no SSH endpoint, so a
+    stale message on a box that came up can't condemn it.
+    """
+    msg = (inst.get("status_msg") or "").strip()
+    if not msg.startswith("Error response from daemon"):
+        return None
+    line = msg.splitlines()[0]
+    if len(line) > BOOT_ERROR_MAX_CHARS:
+        line = line[: BOOT_ERROR_MAX_CHARS - 1] + "…"
+    return line
+
+
 def instance_pending_reason(
     inst: Mapping,
     gpu_status: MutableMapping[int, ProbeResult],
@@ -547,7 +568,8 @@ def instance_pending_reason(
 ) -> str | None:
     """Return why an instance is not yet resolved, or None once it is.
 
-    Resolved == stopped, or SSH up and both probes reached a terminal verdict:
+    Resolved == stopped, failed to start (see boot_error: waiting won't help),
+    or SSH up and both probes reached a terminal verdict:
     the GPU probe first, then -- only once the GPU is OK -- the network probe.
     BAD at either stage is terminal (sync blocklists, and skips or destroys).
     An UNKNOWN verdict keeps polling in case the blip was transient; either way
@@ -562,7 +584,7 @@ def instance_pending_reason(
         return None  # condemned; no point measuring its network
     endpoint = direct_ssh_endpoint(inst)
     if endpoint is None:
-        return "no address"
+        return None if boot_error(inst) else "no address"
     if gpu_prev is None or gpu_prev.health is ProbeHealth.UNKNOWN:
         if not ssh_probe(endpoint):
             return "no ssh"
@@ -652,6 +674,8 @@ def describe_problem(
     if state != "running":
         return f"is {state}"
     if endpoint is None:
+        if error := boot_error(inst):
+            return f"failed to start ({error})"
         return "has no direct 22/tcp mapping"
     return "did not respond to SSH"
 

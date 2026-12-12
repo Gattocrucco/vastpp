@@ -86,8 +86,9 @@ prints, ending with an example `vastai create instance` command.
 
 ### sync
 
-`vastpp sync` polls instances that are still booting for up to 5 minutes. Each
-running instance must accept SSH, pass a GPU check (nvidia-smi, CUDA
+`vastpp sync` polls instances that are still booting for up to 5 minutes, or
+until vast.ai reports that the container failed to start (e.g. an image that
+can't be pulled). Each running instance must accept SSH, pass a GPU check (nvidia-smi, CUDA
 initialisation, AVX) and download at 200 Mbps or more with at most 250 ms
 latency. The internet check runs on the instance itself, against Cloudflare's
 speed test and PyPI.
