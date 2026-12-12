@@ -1,0 +1,8 @@
+# zizmor (https://docs.zizmor.sh) config, for the zizmor hook in prek.toml
+rules:
+  # wants GitHub's `$/...` self-repository syntax in `uses:` instead of
+  # `./...`, but actionlint (v1.7.12) rejects it: enable again once actionlint
+  # supports it. `./` is safe here: every job checks out the workflow's own
+  # commit before using the local actions.
+  self-repository:
+    disable: true
