@@ -33,6 +33,13 @@ help:
 	@echo "  make build         build the wheel and sdist into dist/"
 	@echo "  make check-dist    check what's in dist/ (metadata, and the wheel runs)"
 	@echo
+	@echo "Release:"
+	@echo '  1. in a PR, bump the version: uv version --bump patch|minor|major'
+	@echo '  2. once merged, on main: make release TITLE="The title of the release"'
+	@echo "     It checks, then tags v<version> and pushes the tag; the release"
+	@echo "     workflow then publishes to PyPI and creates the GitHub release,"
+	@echo "     with notes generated from the PRs merged since the previous one."
+	@echo
 	@echo "Install from this working tree:"
 	@echo "  make install        the vastpp command and the Claude Code skill"
 	@echo "  make install-tool   only the vastpp command, with uv (Python $(PYTHON))"
@@ -103,6 +110,35 @@ check-dist:
 	got=$$(uv run --isolated --no-project --with "dist/vastpp-$$version-py3-none-any.whl" vastpp --version); \
 	echo "the wheel says: $$got"; \
 	test "$$got" = "vastpp $$version" || { echo "expected: vastpp $$version" >&2; exit 1; }
+
+
+################# RELEASE #################
+
+# The title of the release, for `make release`: the message of its tag.
+TITLE ?=
+export TITLE
+
+# Releases the version in pyproject.toml from main, up to date and clean: runs
+# the checks, then creates the signed tag v<version> with TITLE as its message
+# and pushes it, which makes .github/workflows/release.yml publish to PyPI and
+# create the GitHub release. The tag goes through the same check as there
+# before the push, and is deleted if it fails, as it was never published.
+.PHONY: release
+release:
+	@test -n "$$TITLE" || { echo 'usage: make release TITLE="the title of the release"' >&2; exit 1; }
+	@test "$$(git rev-parse --abbrev-ref HEAD)" = main || { echo "error: not on main" >&2; exit 1; }
+	@$(MAKE) check-committed || { echo "error: uncommitted changes" >&2; exit 1; }
+	git fetch --tags origin
+	@test "$$(git rev-parse HEAD)" = "$$(git rev-parse origin/main)" || { echo "error: main isn't origin/main" >&2; exit 1; }
+	PREK_SKIP=no-commit-to-branch $(MAKE) lint
+	$(MAKE) tests build check-dist
+	@set -e; tag="v$$(uv version --short)"; \
+	git tag -s -m "$$TITLE" "$$tag"; \
+	if .github/scripts/check-release-tag.sh "$$tag"; then \
+		git push origin "$$tag"; \
+	else \
+		git tag -d "$$tag"; exit 1; \
+	fi
 
 
 ################# INSTALL #################
