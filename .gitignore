@@ -4,3 +4,8 @@ __pycache__/
 .venv/
 dist/
 .DS_Store
+# coverage
+.coverage*
+coverage.xml
+diffcov.md
+htmlcov/

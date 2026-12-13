@@ -1013,7 +1013,7 @@ def _sync(*, destroy: bool = True) -> int:
         # of what we then do with the instance itself. No local-internet gate
         # here: the verdict arrived over a working SSH channel and describes the
         # silicon, not the network.
-        if gpu_health is ProbeHealth.BAD:
+        if gpu_result is not None and gpu_result.health is ProbeHealth.BAD:
             machine_id = api.require_field(inst, "machine_id")
             host_id = api.require_field(inst, "host_id")
             bad_machines[machine_id] = MachineBlock(
@@ -1043,7 +1043,7 @@ def _sync(*, destroy: bool = True) -> int:
         # Blocklist the machine for measured-bad internet: the number came from
         # the box itself, and the local gate above already vouched for the
         # targets.
-        if net_health is ProbeHealth.BAD:
+        if net_result is not None and net_result.health is ProbeHealth.BAD:
             bad_machines.setdefault(
                 api.require_field(inst, "machine_id"),
                 MachineBlock(
@@ -1063,7 +1063,7 @@ def _sync(*, destroy: bool = True) -> int:
             entries.append(render_host_entry(name, endpoint))
             names.append(name)
             usable.append((name, inst, endpoint))
-            if gpu_health is ProbeHealth.UNKNOWN:
+            if gpu_result is not None and gpu_result.health is ProbeHealth.UNKNOWN:
                 print(
                     f"note: {iid} added but GPU health unverified "
                     f"({gpu_result.detail})",
@@ -1071,7 +1071,7 @@ def _sync(*, destroy: bool = True) -> int:
                 )
             # net_health is None (not UNKNOWN) when the GPU never reached OK, so
             # the net probe never ran; the GPU note above already covers that.
-            if net_health is ProbeHealth.UNKNOWN:
+            if net_result is not None and net_result.health is ProbeHealth.UNKNOWN:
                 print(
                     f"note: {iid} added but connectivity unverified "
                     f"({net_result.detail})",

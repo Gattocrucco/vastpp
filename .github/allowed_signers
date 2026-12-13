@@ -1,0 +1,3 @@
+# The keys whose signatures make a release tag, read from main by
+# .github/scripts/check-release-tag.sh. Format: ssh-keygen(1), ALLOWED SIGNERS.
+info@giacomopetrillo.com namespaces="git" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAINYEhJ014+KPcPuVFP8EuIeV8B1V46+PGd/SX//emevv

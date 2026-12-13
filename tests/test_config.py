@@ -1,4 +1,5 @@
 import tomllib
+from importlib import metadata
 from pathlib import Path
 
 import pytest
@@ -102,3 +103,10 @@ def test_cli_flag_defaults_come_from_config(write_config):
     write_config("[offers]\nnum_gpus = 4\ndisk = 50\n")
     args = cli.build_parser(config.load()).parse_args(["--disk", "80"])
     assert (args.num_gpus, args.min_gpu_ram, args.disk) == (4, 0, 80)
+
+
+def test_cli_version(capsys):
+    with pytest.raises(SystemExit) as exc:
+        cli.main(["--version"])
+    assert exc.value.code == 0
+    assert capsys.readouterr().out == f"vastpp {metadata.version('vastpp')}\n"

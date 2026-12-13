@@ -1,0 +1,34 @@
+name: Install uv
+description: >-
+  Install uv at the version of the uv-pre-commit hook in prek.toml, the single
+  pin for all the workflows and for the uv that rewrites uv.lock. The repository
+  must already be checked out.
+
+inputs:
+  enable-cache:
+    description: >-
+      Whether to cache uv's downloads: "auto" (on GitHub-hosted runners) or
+      "false". Release jobs turn it off, so a poisoned cache can't reach what
+      they publish.
+    required: false
+    default: auto
+
+runs:
+  using: composite
+  steps:
+    - name: Read pinned uv version
+      id: pin
+      shell: bash
+      # the version is in the `# frozen: <version>` comment on the rev line
+      # right below the repo line (see the comment above it in prek.toml)
+      run: |
+        config="$GITHUB_WORKSPACE/prek.toml"
+        version=$(grep -A1 'repo = "https://github.com/astral-sh/uv-pre-commit"' "$config" | sed -n 's/.*# *frozen: *v\{0,1\}//p')
+        test -n "$version" || { echo "no frozen uv-pre-commit rev in $config" >&2; exit 1; }
+        echo "version=$version" >> "$GITHUB_OUTPUT"
+
+    - name: Install uv
+      uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      with:
+        version: ${{ steps.pin.outputs.version }}
+        enable-cache: ${{ inputs.enable-cache }}

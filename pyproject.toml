@@ -1,28 +1,79 @@
 [project]
 name = "vastpp"
 version = "0.1.0"
-description = "vast.ai workflow helpers: offers dashboard, health-checked ssh config, git push + bootstrap"
+description = "Rent GPU machines on vast.ai, check them, and work on them over ssh"
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
 authors = [{ name = "Giacomo Petrillo" }]
-requires-python = ">=3.11"
-# requests is what vastai uses under the hood; vastpp catches its HTTPError
-dependencies = ["vastai", "requests"]
+keywords = ["vast.ai", "vastai", "gpu", "cloud", "ssh"]
+classifiers = [
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "Intended Audience :: Science/Research",
+    "Operating System :: MacOS",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.14",
+    "Topic :: System :: Distributed Computing",
+    "Topic :: Utilities",
+]
+requires-python = ">=3.14"
+# The floors are the versions vastpp is tested with: nothing tests older ones,
+# and the vastai SDK changes its API between versions (show_instances_v1,
+# label_instance). requests is what vastai uses under the hood; vastpp catches
+# its HTTPError.
+dependencies = ["vastai>=1.9.1", "requests>=2.34.2"]
+
+[project.urls]
+Homepage = "https://github.com/Gattocrucco/vastpp"
+Issues = "https://github.com/Gattocrucco/vastpp/issues"
+Changelog = "https://github.com/Gattocrucco/vastpp/releases"
 
 [project.scripts]
 vastpp = "vastpp.cli:main"
 
 [dependency-groups]
-dev = ["pytest"]
+dev = [
+    "diff-cover>=12.0.0",
+    "prek>=0.6.0",
+    "pytest>=9.2.0",
+    "pytest-cov>=7.1.0",
+    "shellcheck-py>=0.11.0.1",
+    "twine>=7.0.0",
+    "ty>=1.2.0",
+]
 
 [build-system]
 requires = ["uv_build>=0.13.6,<0.14.0"]
 build-backend = "uv_build"
 
+[tool.uv]
+# Dependency cooldown: resolve only versions published at least this long ago,
+# so a freshly released (or hijacked) version can't reach us before it has had
+# time to be noticed. Here rather than in a user uv config, so CI and everyone
+# else lock the same way. Keep it equal to `cooldown_days` in prek.toml.
+exclude-newer = "1 week"
+
 [tool.uv.build-backend]
-# a stray ruff cache in the package dir would otherwise ship in the wheel
-wheel-exclude = ["**/.ruff_cache"]
+# stray caches and macOS metadata in the package dir would otherwise ship in
+# the wheel (the skill in src/vastpp/claude_skill is copied whole)
+wheel-exclude = ["**/.ruff_cache", "**/.DS_Store"]
+
+[tool.pytest]
+testpaths = ["tests"]
+
+[tool.coverage.run]
+branch = true
+source_pkgs = ["vastpp"]
+# file paths relative to the project directory, so the data of the CI runners,
+# each with its own checkout path, combines
+relative_files = true
+
+[tool.coverage.report]
+show_missing = true
+skip_covered = true
 
 [tool.ruff]
 src = ["src"]

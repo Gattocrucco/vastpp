@@ -17,7 +17,7 @@ Command-line helpers for renting and using GPU machines on
 - **`vastpp lease`**: a timer on each instance that destroys it when its lease
   ends, so a forgotten instance stops billing even if your computer is off.
 
-Linux and macOS only. Needs Python 3.11 or later.
+Linux and macOS only. Needs Python 3.14 or later.
 
 ## Install
 
@@ -149,7 +149,7 @@ It refuses if `/workspace/<repo>` already exists; `--replace` deletes it first.
 Later, push more commits with `git push <host>:/workspace/<repo> <branch>`.
 
 `.vastpp/bootstrap.sh` typically creates the environment and installs the
-project. See [`examples/bootstrap.sh`](examples/bootstrap.sh).
+project. See [`examples/bootstrap.sh`](https://github.com/Gattocrucco/vastpp/blob/main/examples/bootstrap.sh).
 
 ## Configuration
 
@@ -201,9 +201,10 @@ strict, any other key is an error:
 
 ## Claude Code skill
 
-[`skills/vastpp/SKILL.md`](skills/vastpp/SKILL.md) teaches Claude Code to use
-vastpp. Install it with `make install-skill`, or
-`cp -r skills/vastpp ~/.claude/skills/`.
+A [skill](https://github.com/Gattocrucco/vastpp/blob/main/src/vastpp/claude_skill/SKILL.md) that teaches Claude Code to use
+vastpp comes with it. `vastpp skill install` installs it as
+`~/.claude/skills/vastpp` (`--dir` for another skills directory). Run it again
+after upgrading vastpp; delete the directory to remove the skill.
 
 ## Similar tools
 
@@ -270,4 +271,4 @@ Some of vastpp's features follow other tools:
 
 ## License
 
-[MIT](LICENSE)
+[MIT](https://github.com/Gattocrucco/vastpp/blob/main/LICENSE)

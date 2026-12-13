@@ -8,20 +8,28 @@
                   .vastpp/bootstrap.sh there
   vastpp lease    show or set when instances destroy themselves
   vastpp config   show where the config file is and the settings in effect
+  vastpp skill install
+                  install the Claude Code skill that teaches Claude to use
+                  vastpp
 
 Defaults come from the config file (see `vastpp config`), flags override them.
 """
 
 import argparse
 import sys
+from importlib import metadata
+from pathlib import Path
 
-from vastpp import api, config, dashboard, lease, push, sync
+from vastpp import api, config, dashboard, lease, push, skill, sync
 
 
 def build_parser(cfg: config.Config) -> argparse.ArgumentParser:
     raw = argparse.RawDescriptionHelpFormatter
     parser = argparse.ArgumentParser(
         prog="vastpp", description=__doc__, formatter_class=raw
+    )
+    parser.add_argument(
+        "--version", action="version", version=f"%(prog)s {metadata.version('vastpp')}"
     )
     parser.add_argument(
         "--num-gpus",
@@ -90,6 +98,24 @@ def build_parser(cfg: config.Config) -> argparse.ArgumentParser:
         description=config.__doc__,
         formatter_class=raw,
     )
+    p_skill = sub.add_parser(
+        "skill",
+        help="install the Claude Code skill",
+        description=skill.__doc__,
+        formatter_class=raw,
+    )
+    skill_sub = p_skill.add_subparsers(dest="skill_command", required=True)
+    p_skill_install = skill_sub.add_parser(
+        "install",
+        help="install or update the skill",
+        description=skill.__doc__,
+        formatter_class=raw,
+    )
+    p_skill_install.add_argument(
+        "--dir",
+        type=Path,
+        help="the skills directory (default: ~/.claude/skills)",
+    )
     return parser
 
 
@@ -114,4 +140,6 @@ def main(argv: list[str] | None = None) -> int:
             return lease.run(host=args.host, duration=args.duration)
         case "config":
             return config.run()
+        case "skill":
+            return skill.run(skills_dir=args.dir)
     raise AssertionError(f"unhandled command {args.command!r}")
