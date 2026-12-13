@@ -35,8 +35,10 @@ copy results → destroy with `vastai` → `vastpp sync`.
 - `vastpp push --replace` wipes `/workspace/<repo>` on the host.
 - Never print the API key (`VAST_API_KEY`, or `~/.config/vastai/vast_api_key`),
   and don't pass `--explain` to `vastai`: it echoes request URLs that contain
-  the key. Never print an instance's own key either: `instance_api_key` in the
-  response of `vastai create instance`, `CONTAINER_API_KEY` on the instance.
+  the key. Never print an instance's own secrets either: its API key
+  (`instance_api_key` in the response of `vastai create instance`,
+  `CONTAINER_API_KEY` on the instance) and the token of its web portal
+  (`jupyter_token` in `vastai show instances --raw`).
 - The config file is the user's: read it, but don't change it unless asked.
 
 ## `vastpp`: dashboard
@@ -75,11 +77,12 @@ vastai create instance <offer_id> --template_hash <hash> --disk <GiB> --cancel-u
 vastai stop instance <id>
 vastai start instance <id>
 vastai destroy instance <id> -y
-vastai show instances --raw     # JSON, includes machine_id / host_id
+vastai show instances --raw | jq '[.[] | {id, machine_id, host_id, cur_state, label}]'
 ```
 
-- Keep create's `--raw | jq ...`: the full response holds the new instance's
-  own API key.
+- Keep the `jq` filters: create's full response holds the new instance's API
+  key, and each instance in `show instances` holds its portal token and the
+  template's environment variables. Add the fields you need to the filter.
 - `--cancel-unavail` makes create fail cleanly if the offer is gone instead of
   leaving a half-created instance. If create still answers `"success": false`,
   destroy the `new_contract` id it returns.
@@ -217,4 +220,4 @@ keys only; any deviation makes both error out:
 ```
 
 To ban a whole host by hand, add a `hosts` entry; get the `host_id` from
-`vastai show instances --raw`.
+`vastai show instances` (above).
