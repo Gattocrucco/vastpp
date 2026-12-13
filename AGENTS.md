@@ -50,3 +50,10 @@ All development commands are make targets (`make help`), on top of uv.
     - no "test plan"
     - the PR title is a conventional commit title too: the release notes list
       the PRs by title
+- **PR labels**
+    - the release notes group the PRs by label (`.github/release.yml`): give
+      `breaking` to a title with a `!`, else `bug` to a `fix` and
+      `enhancement` to a `feat`; others stay unlabelled, under "Other
+      changes", or get `no-changelog` to leave them out of the notes
+    - `gh pr create --label <name>`, or later
+      `gh pr edit <number> --add-label <name>`
