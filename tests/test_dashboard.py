@@ -126,6 +126,14 @@ def test_rent_hides_the_instance_api_key(monkeypatch, capsys):
     assert "instance_api_key" not in out
 
 
+def test_rent_command_filters_the_response():
+    command = dashboard.rent_command({"id": 5}, template("h"), 32)
+    assert command == (
+        "vastai create instance 5 --template_hash h --disk 32 --cancel-unavail "
+        "--raw | jq '{success, new_contract, error, msg}'"
+    )
+
+
 def test_fetch_offers_query(write_config, monkeypatch):
     write_config('[offers]\nextra_criteria = ["reliability >= 0.9", "x = 1"]\n')
     blocked = Blocklist(

@@ -35,7 +35,8 @@ copy results → destroy with `vastai` → `vastpp sync`.
 - `vastpp push --replace` wipes `/workspace/<repo>` on the host.
 - Never print the API key (`VAST_API_KEY`, or `~/.config/vastai/vast_api_key`),
   and don't pass `--explain` to `vastai`: it echoes request URLs that contain
-  the key.
+  the key. Never print an instance's own key either: `instance_api_key` in the
+  response of `vastai create instance`, `CONTAINER_API_KEY` on the instance.
 - The config file is the user's: read it, but don't change it unless asked.
 
 ## `vastpp`: dashboard
@@ -70,13 +71,15 @@ search leaves out some cheap offers; so it finds cheaper ones than a plain
 The interactive menu needs a TTY, so call `vastai` directly:
 
 ```sh
-vastai create instance <offer_id> --template_hash <hash> --disk <GiB> --cancel-unavail
+vastai create instance <offer_id> --template_hash <hash> --disk <GiB> --cancel-unavail --raw | jq '{success, new_contract, error, msg}'
 vastai stop instance <id>
 vastai start instance <id>
 vastai destroy instance <id> -y
 vastai show instances --raw     # JSON, includes machine_id / host_id
 ```
 
+- Keep create's `--raw | jq ...`: the full response holds the new instance's
+  own API key.
 - `--cancel-unavail` makes create fail cleanly if the offer is gone instead of
   leaving a half-created instance. If create still answers `"success": false`,
   destroy the `new_contract` id it returns.
