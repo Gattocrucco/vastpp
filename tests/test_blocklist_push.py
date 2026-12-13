@@ -1,4 +1,5 @@
 import json
+import subprocess
 
 import pytest
 
@@ -84,3 +85,64 @@ def test_read_hosts(tmp_path):
         "# header\n\nHost vast-a-123456\n    Port 1\nHost *\nHost vast-123457\n"
     )
     assert push.read_hosts(path) == ["vast-a-123456", "vast-123457"]
+
+
+def run_setup(path, *, replace):
+    """Run the remote setup script locally, on a checkout at path."""
+    script = push.remote_setup_script(
+        str(path),
+        branch="main",
+        user_name="A",
+        user_email="a@example.com",
+        remotes={"origin": "https://example.com/r.git"},
+        replace=replace,
+    )
+    return subprocess.run(
+        ["bash", "-s"], input=script, capture_output=True, text=True, check=False
+    )
+
+
+def git_config(path, key):
+    return subprocess.run(
+        ["git", "-C", str(path), "config", key],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()
+
+
+def test_remote_setup_creates_the_checkout(tmp_path):
+    path = tmp_path / "workspace" / "repo"
+    result = run_setup(path, replace=False)
+    assert result.returncode == 0, result.stderr
+    assert git_config(path, "receive.denyCurrentBranch") == "updateInstead"
+    assert git_config(path, "user.email") == "a@example.com"
+    assert git_config(path, "remote.origin.url") == "https://example.com/r.git"
+
+
+def test_remote_setup_refuses_an_existing_checkout(tmp_path):
+    path = tmp_path / "repo"
+    path.mkdir()
+    (path / "keep").write_text("x")
+    result = run_setup(path, replace=False)
+    assert result.returncode == 1
+    assert f"{path} already exists on host; --replace deletes it" in result.stderr
+    assert (path / "keep").exists()
+
+
+def test_remote_setup_replaces_the_checkout(tmp_path):
+    path = tmp_path / "repo"
+    path.mkdir()
+    (path / "old").write_text("x")
+    result = run_setup(path, replace=True)
+    assert result.returncode == 0, result.stderr
+    assert not (path / "old").exists()
+    assert (path / ".git").is_dir()
+
+
+def test_remote_setup_replace_needs_a_checkout(tmp_path):
+    path = tmp_path / "repo"
+    result = run_setup(path, replace=True)
+    assert result.returncode == 1
+    assert "nothing to replace" in result.stderr
+    assert not path.exists()

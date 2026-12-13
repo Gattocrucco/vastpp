@@ -18,7 +18,8 @@ import re
 import shlex
 import subprocess
 import sys
-from pathlib import Path
+from collections.abc import Mapping
+from pathlib import Path, PurePosixPath
 from typing import Any, NoReturn
 
 from vastpp import config
@@ -258,6 +259,57 @@ def pick_host(hosts: list[str], path: Path) -> str:
         print(f"invalid choice: {choice!r}", file=sys.stderr)
 
 
+def remote_setup_script(
+    remote_path: str,
+    *,
+    branch: str,
+    user_name: str,
+    user_email: str,
+    remotes: Mapping[str, str],
+    replace: bool,
+) -> str:
+    """The bash script that creates the checkout at remote_path on the host.
+
+    Without replace, it refuses if remote_path exists; with replace, it deletes
+    it first, and refuses if it doesn't exist.
+    """
+    path_q = shlex.quote(remote_path)
+    parent_q = shlex.quote(str(PurePosixPath(remote_path).parent))
+    script = f"set -e\nmkdir -p {parent_q}\n"
+    if replace:
+        # Blow away the existing checkout first, but insist it's actually
+        # there: a bare `rm -rf` would happily succeed against a typo'd or
+        # wrong host, making "nothing to replace" look like success.
+        script += (
+            f"if [ ! -d {path_q} ]; then\n"
+            f"  printf 'error: %s does not exist on host; nothing to replace\\n'"
+            f" {path_q} >&2\n"
+            "  exit 1\n"
+            "fi\n"
+            f"rm -rf {path_q}\n"
+        )
+    else:
+        script += (
+            f"if [ -e {path_q} ]; then\n"
+            "  printf 'error: %s already exists on host; --replace deletes it"
+            f" first\\n' {path_q} >&2\n"
+            "  exit 1\n"
+            "fi\n"
+        )
+    # no -p on the leaf: mkdir fails if the checkout appeared meanwhile
+    script += (
+        f"mkdir {path_q}\n"
+        f"cd {path_q}\n"
+        f"git init -b {shlex.quote(branch)} -q\n"
+        "git config receive.denyCurrentBranch updateInstead\n"
+        f"git config user.name {shlex.quote(user_name)}\n"
+        f"git config user.email {shlex.quote(user_email)}\n"
+    )
+    for rname, rurl in remotes.items():
+        script += f"git remote add {shlex.quote(rname)} {shlex.quote(rurl)}\n"
+    return script
+
+
 def run(*, replace: bool) -> int:
     """`vastpp push`: exits with bootstrap.sh's status on the host."""
     config_path = config.load().ssh.config_path
@@ -283,37 +335,22 @@ def run(*, replace: bool) -> int:
 
     sync_git_remotes(host, target_url, hosts)
 
-    # Initialize the remote checkout. mkdir (no -p on the leaf) fails if
-    # /workspace/<name> already exists, which is exactly what we want unless
-    # --replace was given.
-    setup_script = "set -e\nmkdir -p /workspace\n"
-    if replace:
-        # Blow away the existing checkout first, but insist it's actually
-        # there: a bare `rm -rf` would happily succeed against a typo'd or
-        # wrong host, making "nothing to replace" look like success.
-        setup_script += (
-            f"if [ ! -d {remote_path_q} ]; then\n"
-            f"  printf 'error: %s does not exist on host; nothing to replace\\n'"
-            f" {remote_path_q} >&2\n"
-            "  exit 1\n"
-            "fi\n"
-            f"rm -rf {remote_path_q}\n"
-        )
-    setup_script += (
-        f"mkdir {remote_path_q}\n"
-        f"cd {remote_path_q}\n"
-        f"git init -b {shlex.quote(branch)} -q\n"
-        "git config receive.denyCurrentBranch updateInstead\n"
-        f"git config user.name {shlex.quote(user_name)}\n"
-        f"git config user.email {shlex.quote(user_email)}\n"
-    )
     # Replicate non-managed, non-local remotes so workflows in bootstrap.sh
     # (and beyond) can find 'origin' etc. from inside the remote checkout.
+    remotes = {}
     for rname, rurl in list_remotes().items():
         if is_managed_remote(rname, rurl) or is_local_url(rurl):
             continue
         print(f"Mirroring remote on host: {rname} -> {rurl}")
-        setup_script += f"git remote add {shlex.quote(rname)} {shlex.quote(rurl)}\n"
+        remotes[rname] = rurl
+    setup_script = remote_setup_script(
+        remote_path,
+        branch=branch,
+        user_name=user_name,
+        user_email=user_email,
+        remotes=remotes,
+        replace=replace,
+    )
     run_step(["ssh", host, "bash -s"], "remote setup", stdin_script=setup_script)
 
     # Push the branch by URL (the named remote may be missing); updateInstead
