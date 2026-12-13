@@ -21,17 +21,18 @@ Linux and macOS only. Needs Python 3.14 or later.
 
 ## Install
 
-From a clone of this repository:
-
 ```sh
-uv tool install .        # or: pipx install .
+uv tool install vastpp        # or: pipx install vastpp
 ```
-
-Or `make install`, which installs it with uv using the dependency versions
-pinned in `uv.lock`, together with the [Claude Code skill](#claude-code-skill).
 
 The `vastai` CLI is handy alongside it, for setting the API key and for anything
 vastpp doesn't do: `uv tool install vastai`.
+
+If you use Claude Code, `vastpp skill install` adds the skill that teaches it
+to use vastpp (see [Claude Code skill](#claude-code-skill) below).
+
+From a clone of this repository, `make install` installs both the command and
+the skill, with the dependency versions pinned in `uv.lock`.
 
 ## Setup
 
