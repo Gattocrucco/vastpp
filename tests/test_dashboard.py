@@ -88,6 +88,44 @@ def test_offer_allowed_requires_fields():
         dashboard.offer_allowed(o, set(), set())
 
 
+def test_rent_hides_the_instance_api_key(monkeypatch, capsys):
+    """Renting prints the new contract, not the key the response carries."""
+
+    class Tty:
+        def isatty(self):
+            return True
+
+    answers = iter(["r", "1", "y"])
+    monkeypatch.setattr(dashboard.sys, "stdin", Tty())
+    monkeypatch.setattr("builtins.input", lambda prompt: next(answers))
+    created = []
+
+    def create_instance(offer_id, *, template_hash, disk):
+        created.append((offer_id, template_hash, disk))
+        return {"success": True, "new_contract": 7, "instance_api_key": "s3cret"}
+
+    monkeypatch.setattr(api, "create_instance", create_instance)
+    full_offer = offer(
+        num_gpus=1,
+        gpu_name="RTX 3060",
+        gpu_ram=12288,
+        compute_cap=860,
+        cpu_cores_effective=4.0,
+        cpu_cores=8,
+        cpu_ram=16384,
+        dlperf=12.0,
+        geolocation="Poland, PL",
+    )
+    templates = [template("h", recommended_disk_space=8)]
+
+    assert dashboard.interactive_action([full_offer], [], templates, 32)
+    assert created == [(1, "h", 32)]
+    out = capsys.readouterr().out
+    assert '"new_contract": 7' in out
+    assert "s3cret" not in out
+    assert "instance_api_key" not in out
+
+
 def test_fetch_offers_query(write_config, monkeypatch):
     write_config('[offers]\nextra_criteria = ["reliability >= 0.9", "x = 1"]\n')
     blocked = Blocklist(

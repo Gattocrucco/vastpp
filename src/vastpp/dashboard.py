@@ -525,6 +525,10 @@ def prompt_yes_no(label: str) -> bool:
     return prompt_choice(label, {"y", "n"}) == "y"
 
 
+# The fields of the create instance response that the rent action prints.
+CREATE_FIELDS = ("success", "new_contract", "error", "msg")
+
+
 def interactive_action(
     offers: Sequence[Mapping],
     instances: Sequence[Mapping],
@@ -616,7 +620,10 @@ def interactive_action(
             data = api.create_instance(
                 int(offer["id"]), template_hash=str(tmpl["hash_id"]), disk=disk
             )
-            print(json.dumps(data, indent=2))
+            # Only the fields in CREATE_FIELDS: the response also carries the
+            # instance's own API key (instance_api_key), never to be printed.
+            shown = {k: data[k] for k in CREATE_FIELDS if k in data}
+            print(json.dumps(shown, indent=2))
             if not data["success"]:
                 contract = data["new_contract"]
                 print(f"\nCreate returned success=False; destroying {contract}.")
