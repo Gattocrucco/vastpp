@@ -34,7 +34,8 @@ help:
 	@echo "  make check-dist    check what's in dist/ (metadata, and the wheel runs)"
 	@echo
 	@echo "Release:"
-	@echo '  1. in a PR, bump the version: uv version --bump patch|minor|major'
+	@echo '  1. in a PR, update the dependencies with make update-deps, and bump'
+	@echo '     the version with uv version --bump patch|minor|major'
 	@echo '  2. once merged, on main: make release TITLE="The title of the release"'
 	@echo "     It checks, then tags v<version> and pushes the tag; the release"
 	@echo "     workflow then publishes to PyPI and creates the GitHub release,"
