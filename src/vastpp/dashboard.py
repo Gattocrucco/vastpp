@@ -495,11 +495,20 @@ def fmt_until(now: datetime, eta: datetime) -> str:
     return f"until {eta:%b} {eta.day}, {eta:%H:%M}"
 
 
+# The fields of the create instance response that the rent action prints: the
+# response also carries the new instance's own API key (instance_api_key).
+CREATE_FIELDS = ("success", "new_contract", "error", "msg")
+
+
 def rent_command(offer: Mapping, tmpl: Mapping, disk: int) -> str:
-    """The vastai CLI equivalent of what the rent action does via the SDK."""
+    """The vastai CLI equivalent of what the rent action does via the SDK.
+
+    Like the rent action, it prints only CREATE_FIELDS of the response.
+    """
     return (
         f"vastai create instance {offer['id']} "
-        f"--template_hash {tmpl['hash_id']} --disk {disk} --cancel-unavail"
+        f"--template_hash {tmpl['hash_id']} --disk {disk} --cancel-unavail "
+        f"--raw | jq '{{{', '.join(CREATE_FIELDS)}}}'"
     )
 
 
@@ -616,7 +625,9 @@ def interactive_action(
             data = api.create_instance(
                 int(offer["id"]), template_hash=str(tmpl["hash_id"]), disk=disk
             )
-            print(json.dumps(data, indent=2))
+            # only CREATE_FIELDS: never the instance's API key
+            shown = {k: data[k] for k in CREATE_FIELDS if k in data}
+            print(json.dumps(shown, indent=2))
             if not data["success"]:
                 contract = data["new_contract"]
                 print(f"\nCreate returned success=False; destroying {contract}.")

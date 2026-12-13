@@ -31,7 +31,9 @@ All development commands are make targets (`make help`), on top of uv.
   subprocess calls, as the existing tests do.
 - Trying vastpp for real rents machines, which costs money: follow the cost
   rules in the skill, and destroy only the instances you rented.
-- Never print the vast.ai API key, nor an instance's `CONTAINER_API_KEY`.
+- Never print the vast.ai API key, nor an instance's secrets: its own key
+  (`CONTAINER_API_KEY` on it, `instance_api_key` when creating it) and its
+  portal token (`jupyter_token`).
 - Releases are the maintainer's: see `make help`.
 
 ## VCS style
