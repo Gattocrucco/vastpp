@@ -1,10 +1,11 @@
 """Probe the current instances and write an ssh config Host entry per usable one.
 
 Fetches the instances, probes each one for SSH plus a lightweight GPU/CPU health
-check (AVX, nvidia-smi sanity, real CUDA init) and a connectivity probe (the
-box's own internet latency/throughput, measured box-side against real CDNs),
-and generates Host entries named `vast-<gpu_slug>-<id>` (or `vast-<id>` if the
-machine has no GPU) only for the ones that pass. They go to the file set by
+check (AVX, nvidia-smi sanity, real CUDA init, copies between GPUs that deliver
+the data, skipped on GPUs in use) and a connectivity probe (the box's own
+internet latency/throughput, measured box-side against real CDNs), and generates
+Host entries named `vast-<gpu_slug>-<id>` (or `vast-<id>` if the machine has no
+GPU) only for the ones that pass. They go to the file set by
 ssh.config_file (default ~/.ssh/config_vastpp), which ~/.ssh/config must pull in
 with an `Include` directive.
 
@@ -236,7 +237,7 @@ class ProbeResult:
 # disaster and gpu_probe() raises rather than guessing. No defensive try/except
 # around reads that cannot fail on a sane Linux GPU host -- we want those loud.
 GPU_PROBE = r"""
-import ctypes, os, subprocess, sys
+import ctypes, os, subprocess, sys, threading
 
 def done(s):
     sys.stdout.write(s + "\n")
@@ -279,11 +280,11 @@ if cu.cuDeviceGetCount(ctypes.byref(n)) != 0 or n.value < 1:
 # 4) Copies between GPUs must deliver the data. On some machines CUDA reports
 # that the GPUs can access each other's memory, but direct copies leave the
 # destination as it was, so the arrays jax moves between GPUs silently come out
-# as zeros or stale data. Preparing the copies takes a context and some memory
-# on each GPU, which GPUs busy with the user's jobs may not have to spare: a CUDA
-# error there leaves the copies unchecked, and the OK verdict says so. The
-# copies themselves need nothing more, so a CUDA error during them means they
-# broke, and fails the box like a wrong copy.
+# as zeros or stale data. The check takes a context and some memory on each
+# GPU, and sync probes instances in use too, where taking memory could make the
+# user's jobs run out: GPUs that hold memory already, or a CUDA error that means
+# they are busy, leave the copies unchecked, which the OK verdict says. Any
+# other CUDA error fails the box, as do a wrong copy and copies that hang.
 CUptr = ctypes.c_uint64
 cu.cuMemAlloc_v2.argtypes = (ctypes.POINTER(CUptr), ctypes.c_size_t)
 cu.cuMemcpyHtoD_v2.argtypes = (CUptr, ctypes.c_char_p, ctypes.c_size_t)
@@ -294,35 +295,48 @@ cu.cuCtxSetCurrent.argtypes = (ctypes.c_void_p,)
 cu.cuCtxEnablePeerAccess.argtypes = (ctypes.c_void_p, ctypes.c_uint)
 cu.cuGetErrorName.argtypes = (ctypes.c_int, ctypes.POINTER(ctypes.c_char_p))
 SIZES = (1 << 10, 4 << 20)  # some machines corrupt only large copies
+IDLE_MIB = 100  # an idle GPU shows less memory used; a CUDA context takes more
+BUSY = ("CUDA_ERROR_OUT_OF_MEMORY", "CUDA_ERROR_DEVICE_UNAVAILABLE")
+COPIES_TIMEOUT_S = 15  # they take well under a second
 
 class CudaError(Exception):
-    pass
+    def __init__(self, name, error):
+        Exception.__init__(self, "%s: %s" % (name, error))
+        self.busy = error in BUSY
 
 def call(name, *args):
     status = getattr(cu, name)(*args)
     if status != 0:
         err = ctypes.c_char_p()
         cu.cuGetErrorName(status, ctypes.byref(err))
-        raise CudaError("%s: %s" % (name, err.value.decode() if err.value else status))
+        raise CudaError(name, err.value.decode() if err.value else str(status))
 
-def prepare(pairs):
-    # a context and a buffer on each GPU, each GPU given access to the others
-    ctxs, bufs = [], []
-    for i in range(n.value):
-        dev = ctypes.c_int()
-        call("cuDeviceGet", ctypes.byref(dev), i)
-        ctx = ctypes.c_void_p()
-        call("cuDevicePrimaryCtxRetain", ctypes.byref(ctx), dev)
-        call("cuCtxSetCurrent", ctx)
-        buf = CUptr()
-        call("cuMemAlloc_v2", ctypes.byref(buf), max(SIZES))
-        ctxs.append(ctx)
-        bufs.append(buf)
-    for src, dst in pairs:
-        # like jax; fails harmlessly where the GPUs can't access each other
-        call("cuCtxSetCurrent", ctxs[dst])
-        cu.cuCtxEnablePeerAccess(ctxs[src], 0)
-    return ctxs, bufs
+def in_use():
+    # why the GPUs can't spare memory for the check, or "" if they can
+    try:
+        r = subprocess.run(["nvidia-smi", "--query-gpu=memory.used",
+                            "--format=csv,noheader,nounits"],
+                           stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                           timeout=30)
+    except subprocess.TimeoutExpired:
+        done("GPUPROBE FAIL nvidia-smi-hang")
+    used = r.stdout.decode("utf-8", "replace").split()
+    if r.returncode != 0 or not used or not all(u.isdigit() for u in used):
+        return "GPU memory use unknown"
+    if max(int(u) for u in used) >= IDLE_MIB:
+        return "GPUs in use"
+    return ""
+
+def prepare(i):
+    # a context and a buffer on GPU i
+    dev = ctypes.c_int()
+    call("cuDeviceGet", ctypes.byref(dev), i)
+    ctx = ctypes.c_void_p()
+    call("cuDevicePrimaryCtxRetain", ctypes.byref(ctx), dev)
+    call("cuCtxSetCurrent", ctx)
+    buf = CUptr()
+    call("cuMemAlloc_v2", ctypes.byref(buf), max(SIZES))
+    return ctx, buf
 
 def copy_intact(ctxs, bufs, src, dst, size):
     # copy random data from GPU src to GPU dst; whether it arrived intact
@@ -338,24 +352,64 @@ def copy_intact(ctxs, bufs, src, dst, size):
     call("cuMemcpyDtoH_v2", out, bufs[dst], size)
     return out.raw == data
 
-unchecked = ""
-if n.value >= 2:
-    pairs = [(s, d) for s in range(n.value) for d in range(n.value) if s != d]
+def hung():
+    # runs on its own thread while the main one is stuck in a CUDA call
+    sys.stdout.write("GPUPROBE FAIL p2p-hang\n")
+    sys.stdout.flush()
+    os._exit(0)
+
+def check_copies(count):
+    # what the check left unchecked, or "" if nothing; exits if the box fails
+    busy = in_use()
+    if busy:
+        return busy
+    ctxs, bufs = [], []
+    for i in range(count):
+        try:
+            ctx, buf = prepare(i)
+        except CudaError as e:
+            if e.busy:
+                return str(e)
+            done("GPUPROBE FAIL cuda-error GPU %d (%s)" % (i, e))
+        ctxs.append(ctx)
+        bufs.append(buf)
+    pairs = [(s, d) for s in range(count) for d in range(count) if s != d]
+    watchdog = threading.Timer(COPIES_TIMEOUT_S, hung)
+    watchdog.daemon = True
+    watchdog.start()
     try:
-        ctxs, bufs = prepare(pairs)
-    except CudaError as e:
-        unchecked = "; copies between its GPUs unchecked (%s)" % e
-    else:
+        for src, dst in pairs:
+            # like jax; fails harmlessly where the GPUs can't access each other
+            call("cuCtxSetCurrent", ctxs[dst])
+            cu.cuCtxEnablePeerAccess(ctxs[src], 0)
         for src, dst in pairs:
             for size in SIZES:
-                try:
-                    intact = copy_intact(ctxs, bufs, src, dst, size)
-                except CudaError as e:
-                    done("GPUPROBE FAIL p2p-error GPU %d->%d (%s)" % (src, dst, e))
-                if not intact:
+                if not copy_intact(ctxs, bufs, src, dst, size):
                     done("GPUPROBE FAIL p2p-corrupt GPU %d->%d" % (src, dst))
+    except CudaError as e:
+        if not e.busy:
+            done("GPUPROBE FAIL p2p-error GPU %d->%d (%s)" % (src, dst, e))
+        return str(e)
+    finally:
+        watchdog.cancel()
+    return ""
+
+unchecked = check_copies(n.value) if n.value >= 2 else ""
+if unchecked:
+    unchecked = "; copies between its GPUs unchecked (%s)" % unchecked
 done("GPUPROBE OK cuda_devices=%d%s" % (n.value, unchecked))
 """
+
+
+def gpu_verdict(stdout: str) -> ProbeResult | None:
+    """The verdict in the GPU probe's output, if any."""
+    for line in stdout.splitlines():
+        if line.startswith("GPUPROBE OK"):
+            detail, _, unchecked = line[len("GPUPROBE OK") :].strip().partition("; ")
+            return ProbeResult(ProbeHealth.OK, detail, unchecked)
+        if line.startswith("GPUPROBE FAIL"):
+            return ProbeResult(ProbeHealth.BAD, line[len("GPUPROBE FAIL") :].strip())
+    return None
 
 
 def gpu_probe(endpoint: SshEndpoint) -> ProbeResult:
@@ -363,8 +417,9 @@ def gpu_probe(endpoint: SshEndpoint) -> ProbeResult:
 
     OK/BAD come from the probe's verdict line. A timeout or SSH transport failure
     is UNKNOWN -- a connectivity blip, not the machine's fault, so it must never
-    blocklist. No python on the box is a BAD machine, not UNKNOWN. Any other
-    no-verdict outcome raises, so a broken box is loud instead of silently passing.
+    blocklist -- unless the probe gave its verdict before timing out. No python
+    on the box is a BAD machine, not UNKNOWN. Any other no-verdict outcome raises,
+    so a broken box is loud instead of silently passing.
     """
     b64 = base64.b64encode(GPU_PROBE.encode()).decode()
     remote = (
@@ -380,14 +435,14 @@ def gpu_probe(endpoint: SshEndpoint) -> ProbeResult:
             check=False,
             timeout=GPU_PROBE_TIMEOUT_S,
         )
-    except subprocess.TimeoutExpired:
-        return ProbeResult(ProbeHealth.UNKNOWN, "probe-timeout")
-    for line in result.stdout.splitlines():
-        if line.startswith("GPUPROBE OK"):
-            detail, _, unchecked = line[len("GPUPROBE OK") :].strip().partition("; ")
-            return ProbeResult(ProbeHealth.OK, detail, unchecked)
-        if line.startswith("GPUPROBE FAIL"):
-            return ProbeResult(ProbeHealth.BAD, line[len("GPUPROBE FAIL") :].strip())
+    except subprocess.TimeoutExpired as e:
+        # e.g. the probe failed the box for hung copies, then could not exit
+        # because a CUDA call was still stuck; the output is bytes here
+        stdout = e.stdout.decode(errors="replace") if e.stdout else ""
+        timeout = ProbeResult(ProbeHealth.UNKNOWN, "probe-timeout")
+        return gpu_verdict(stdout) or timeout
+    if verdict := gpu_verdict(result.stdout):
+        return verdict
     if result.returncode == 255:  # ssh transport failure (host briefly unreachable)
         return ProbeResult(ProbeHealth.UNKNOWN, "ssh-transport-failed")
     raise RuntimeError(

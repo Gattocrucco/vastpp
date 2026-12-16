@@ -8,8 +8,8 @@ Command-line helpers for renting and using GPU machines on
 - **`vastpp`**: dashboard of your instances, spend, credit runway, templates,
   and the cheapest offers that pass a set of quality filters. On a terminal it
   then lets you rent, stop, start or destroy.
-- **`vastpp sync`**: health-checks every instance (SSH, GPU and CUDA, AVX, the
-  machine's own internet speed) and writes an ssh `Host` entry for each usable
+- **`vastpp sync`**: health-checks every instance (SSH, GPU and CUDA, copies
+  between GPUs, AVX, the machine's own internet speed) and writes an ssh `Host` entry for each usable
   one. A freshly rented machine that fails is destroyed and blocklisted, so the
   dashboard stops offering it.
 - **`vastpp push`**: pushes the current git branch to `/workspace/<repo>` on an
@@ -109,8 +109,9 @@ speed test and PyPI.
   over a failure, which may be transient.
 - A failed connection only counts against an instance if this computer's own
   internet works.
-- Checking the copies between GPUs takes a little memory on each: if the GPUs
-  are too busy for that, the instance still passes, with a note saying so.
+- Checking the copies between GPUs takes a little memory on each, which could
+  make your jobs run out: on GPUs that already hold memory, or too busy to spare
+  it, sync skips the check and the instance passes, with a note saying so.
 
 It exits with status 1 if some instance isn't a usable host. The interactive
 dashboard runs it by itself after any change.

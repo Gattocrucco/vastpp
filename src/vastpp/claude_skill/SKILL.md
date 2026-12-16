@@ -13,7 +13,7 @@ alongside it for renting non-interactively. Read the source when this skill or
 | Command       | Does |
 |---------------|------|
 | `vastpp`      | Dashboard: instances, monthly spend, credit runway, templates to rent with, cheapest suitable offers. Interactive rent/stop/start/destroy menu only on a TTY. |
-| `vastpp sync` | Probes every instance (SSH, GPU/CUDA, AVX, internet speed) and writes a `Host` entry per healthy box to the ssh config file (default `~/.ssh/config_vastpp`). Destroys and blocklists freshly rented duds. |
+| `vastpp sync` | Probes every instance (SSH, GPU/CUDA, copies between GPUs, AVX, internet speed) and writes a `Host` entry per healthy box to the ssh config file (default `~/.ssh/config_vastpp`). Destroys and blocklists freshly rented duds. |
 | `vastpp push` | Pushes the current branch to `/workspace/<repo>` on a host and runs `.vastpp/bootstrap.sh` there. |
 | `vastpp lease` | Shows or sets when each instance destroys itself (a timer on the instance). |
 | `vastpp config` | Shows the config file's path and the settings in effect. |
@@ -105,9 +105,9 @@ vastpp sync --no-destroy    # only report what it would destroy
   pin yourself. List hosts with
   `grep '^Host ' ~/.ssh/config_vastpp` (or the `ssh.config_file` from the config).
 - A fresh rental (no previous `Host` entry, under 1 h old) that fails (no SSH,
-  broken GPU/CUDA, copies between its GPUs that corrupt the data, no AVX,
-  internet under 200 Mbps or over 250 ms latency) is destroyed and its machine
-  blocklisted, so the dashboard stops offering it.
+  broken GPU/CUDA, copies between its GPUs that fail, hang or corrupt the data,
+  no AVX, internet under 200 Mbps or over 250 ms latency) is destroyed and its
+  machine blocklisted, so the dashboard stops offering it.
   Hosts that were already registered are never destroyed or dropped over a
   transient failure.
 - Exit status 1 means at least one instance is not a usable host; the reasons are

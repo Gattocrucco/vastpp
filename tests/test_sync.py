@@ -195,6 +195,25 @@ def test_gpu_probe_verdicts(monkeypatch, stdout, result):
     assert sync.gpu_probe(sync.SshEndpoint("1.2.3.4", 22, 1)) == result
 
 
+@pytest.mark.parametrize(
+    ("output", "result"),
+    [
+        (None, sync.ProbeResult(sync.ProbeHealth.UNKNOWN, "probe-timeout")),
+        # the probe failed the box, then got stuck exiting
+        (
+            b"GPUPROBE FAIL p2p-hang\n",
+            sync.ProbeResult(sync.ProbeHealth.BAD, "p2p-hang"),
+        ),
+    ],
+)
+def test_gpu_probe_timeout(monkeypatch, output, result):
+    def run(cmd, **kwargs):
+        raise subprocess.TimeoutExpired(cmd, kwargs["timeout"], output=output)
+
+    monkeypatch.setattr(subprocess, "run", run)
+    assert sync.gpu_probe(sync.SshEndpoint("1.2.3.4", 22, 1)) == result
+
+
 def test_sync_notes_unchecked_gpu_copies(monkeypatch, write_config, tmp_path, capsys):
     write_config(f'[ssh]\nconfig_file = "{tmp_path / "config_vastpp"}"\n')
     inst = {
