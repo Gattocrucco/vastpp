@@ -92,7 +92,8 @@ prints, ending with an example `vastai create instance` command.
 `vastpp sync` polls instances that are still booting for up to 5 minutes, or
 until vast.ai reports that the container failed to start (e.g. an image that
 can't be pulled). Each running instance must accept SSH, pass a GPU check (nvidia-smi, CUDA
-initialisation, AVX) and download at 200 Mbps or more with at most 250 ms
+initialisation, AVX, and with several GPUs, copies between them that deliver the
+data) and download at 200 Mbps or more with at most 250 ms
 latency. The internet check runs on the instance itself, against Cloudflare's
 speed test and PyPI.
 
@@ -108,6 +109,8 @@ speed test and PyPI.
   over a failure, which may be transient.
 - A failed connection only counts against an instance if this computer's own
   internet works.
+- Checking the copies between GPUs takes a little memory on each: if the GPUs
+  are too busy for that, the instance still passes, with a note saying so.
 
 It exits with status 1 if some instance isn't a usable host. The interactive
 dashboard runs it by itself after any change.

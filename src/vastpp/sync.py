@@ -224,16 +224,19 @@ class ProbeHealth(enum.Enum):
 class ProbeResult:
     health: ProbeHealth
     detail: str
+    # with OK health, what the probe left unchecked, to tell the user
+    unchecked: str = ""
 
 
 # Runs on the remote box using only the stock base image (python3 + the driver's
 # libcuda) -- no downloads. Reproduces, at the driver level, the silent ways a
 # rented VM turns out useless for jax. It always prints exactly one verdict line
-# ("GPUPROBE OK ..." / "GPUPROBE FAIL <reason>"); anything else means the box is a
+# ("GPUPROBE OK ..." / "GPUPROBE FAIL <reason>"), an OK one ending with
+# "; <what it left unchecked>" if anything; anything else means the box is a
 # disaster and gpu_probe() raises rather than guessing. No defensive try/except
 # around reads that cannot fail on a sane Linux GPU host -- we want those loud.
 GPU_PROBE = r"""
-import ctypes, subprocess, sys
+import ctypes, os, subprocess, sys
 
 def done(s):
     sys.stdout.write(s + "\n")
@@ -272,7 +275,86 @@ if cu.cuInit(0) != 0:
 n = ctypes.c_int(0)
 if cu.cuDeviceGetCount(ctypes.byref(n)) != 0 or n.value < 1:
     done("GPUPROBE FAIL no-cuda-device")
-done("GPUPROBE OK cuda_devices=%d" % n.value)
+
+# 4) Copies between GPUs must deliver the data. On some machines CUDA reports
+# that the GPUs can access each other's memory, but direct copies leave the
+# destination as it was, so the arrays jax moves between GPUs silently come out
+# as zeros or stale data. Preparing the copies takes a context and some memory
+# on each GPU, which GPUs busy with the user's jobs may not have to spare: a CUDA
+# error there leaves the copies unchecked, and the OK verdict says so. The
+# copies themselves need nothing more, so a CUDA error during them means they
+# broke, and fails the box like a wrong copy.
+CUptr = ctypes.c_uint64
+cu.cuMemAlloc_v2.argtypes = (ctypes.POINTER(CUptr), ctypes.c_size_t)
+cu.cuMemcpyHtoD_v2.argtypes = (CUptr, ctypes.c_char_p, ctypes.c_size_t)
+cu.cuMemcpyDtoH_v2.argtypes = (ctypes.c_char_p, CUptr, ctypes.c_size_t)
+cu.cuMemcpyPeer.argtypes = (
+    CUptr, ctypes.c_void_p, CUptr, ctypes.c_void_p, ctypes.c_size_t)
+cu.cuCtxSetCurrent.argtypes = (ctypes.c_void_p,)
+cu.cuCtxEnablePeerAccess.argtypes = (ctypes.c_void_p, ctypes.c_uint)
+cu.cuGetErrorName.argtypes = (ctypes.c_int, ctypes.POINTER(ctypes.c_char_p))
+SIZES = (1 << 10, 4 << 20)  # some machines corrupt only large copies
+
+class CudaError(Exception):
+    pass
+
+def call(name, *args):
+    status = getattr(cu, name)(*args)
+    if status != 0:
+        err = ctypes.c_char_p()
+        cu.cuGetErrorName(status, ctypes.byref(err))
+        raise CudaError("%s: %s" % (name, err.value.decode() if err.value else status))
+
+def prepare(pairs):
+    # a context and a buffer on each GPU, each GPU given access to the others
+    ctxs, bufs = [], []
+    for i in range(n.value):
+        dev = ctypes.c_int()
+        call("cuDeviceGet", ctypes.byref(dev), i)
+        ctx = ctypes.c_void_p()
+        call("cuDevicePrimaryCtxRetain", ctypes.byref(ctx), dev)
+        call("cuCtxSetCurrent", ctx)
+        buf = CUptr()
+        call("cuMemAlloc_v2", ctypes.byref(buf), max(SIZES))
+        ctxs.append(ctx)
+        bufs.append(buf)
+    for src, dst in pairs:
+        # like jax; fails harmlessly where the GPUs can't access each other
+        call("cuCtxSetCurrent", ctxs[dst])
+        cu.cuCtxEnablePeerAccess(ctxs[src], 0)
+    return ctxs, bufs
+
+def copy_intact(ctxs, bufs, src, dst, size):
+    # copy random data from GPU src to GPU dst; whether it arrived intact
+    data = os.urandom(size)
+    call("cuCtxSetCurrent", ctxs[src])
+    call("cuMemcpyHtoD_v2", bufs[src], data, size)
+    call("cuCtxSetCurrent", ctxs[dst])
+    call("cuMemcpyPeer", bufs[dst], ctxs[dst], bufs[src], ctxs[src], size)
+    for ctx in (ctxs[src], ctxs[dst]):
+        call("cuCtxSetCurrent", ctx)
+        call("cuCtxSynchronize")
+    out = ctypes.create_string_buffer(size)
+    call("cuMemcpyDtoH_v2", out, bufs[dst], size)
+    return out.raw == data
+
+unchecked = ""
+if n.value >= 2:
+    pairs = [(s, d) for s in range(n.value) for d in range(n.value) if s != d]
+    try:
+        ctxs, bufs = prepare(pairs)
+    except CudaError as e:
+        unchecked = "; copies between its GPUs unchecked (%s)" % e
+    else:
+        for src, dst in pairs:
+            for size in SIZES:
+                try:
+                    intact = copy_intact(ctxs, bufs, src, dst, size)
+                except CudaError as e:
+                    done("GPUPROBE FAIL p2p-error GPU %d->%d (%s)" % (src, dst, e))
+                if not intact:
+                    done("GPUPROBE FAIL p2p-corrupt GPU %d->%d" % (src, dst))
+done("GPUPROBE OK cuda_devices=%d%s" % (n.value, unchecked))
 """
 
 
@@ -302,7 +384,8 @@ def gpu_probe(endpoint: SshEndpoint) -> ProbeResult:
         return ProbeResult(ProbeHealth.UNKNOWN, "probe-timeout")
     for line in result.stdout.splitlines():
         if line.startswith("GPUPROBE OK"):
-            return ProbeResult(ProbeHealth.OK, line[len("GPUPROBE OK") :].strip())
+            detail, _, unchecked = line[len("GPUPROBE OK") :].strip().partition("; ")
+            return ProbeResult(ProbeHealth.OK, detail, unchecked)
         if line.startswith("GPUPROBE FAIL"):
             return ProbeResult(ProbeHealth.BAD, line[len("GPUPROBE FAIL") :].strip())
     if result.returncode == 255:  # ssh transport failure (host briefly unreachable)
@@ -1069,6 +1152,8 @@ def _sync(*, destroy: bool = True) -> int:
                     f"({gpu_result.detail})",
                     file=sys.stderr,
                 )
+            if gpu_result is not None and gpu_result.unchecked:
+                print(f"note: {iid} added but {gpu_result.unchecked}", file=sys.stderr)
             # net_health is None (not UNKNOWN) when the GPU never reached OK, so
             # the net probe never ran; the GPU note above already covers that.
             if net_result is not None and net_result.health is ProbeHealth.UNKNOWN:

@@ -105,8 +105,9 @@ vastpp sync --no-destroy    # only report what it would destroy
   pin yourself. List hosts with
   `grep '^Host ' ~/.ssh/config_vastpp` (or the `ssh.config_file` from the config).
 - A fresh rental (no previous `Host` entry, under 1 h old) that fails (no SSH,
-  broken GPU/CUDA, no AVX, internet under 200 Mbps or over 250 ms latency) is
-  destroyed and its machine blocklisted, so the dashboard stops offering it.
+  broken GPU/CUDA, copies between its GPUs that corrupt the data, no AVX,
+  internet under 200 Mbps or over 250 ms latency) is destroyed and its machine
+  blocklisted, so the dashboard stops offering it.
   Hosts that were already registered are never destroyed or dropped over a
   transient failure.
 - Exit status 1 means at least one instance is not a usable host; the reasons are
@@ -196,8 +197,9 @@ Known gotchas:
 - Some images put an old system CUDA on `LD_LIBRARY_PATH`, which shadows the pip
   CUDA wheels (`import jax` fails with e.g. "Unable to load cuSPARSE"). Fix: strip
   `/usr/local/cuda*` from `LD_LIBRARY_PATH`, also in `/etc/environment`.
-- On multi-GPU boxes, a broken interconnect makes collectives hang or crawl. A
-  quick timed all-reduce in bootstrap catches it.
+- On multi-GPU boxes, a broken interconnect makes collectives hang or crawl.
+  `vastpp sync` checks only that copies between GPUs deliver the data, not their
+  speed: a quick timed all-reduce in bootstrap catches the rest.
 
 ## Config file
 

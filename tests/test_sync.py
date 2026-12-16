@@ -165,6 +165,55 @@ def test_ssh_probe_failures(monkeypatch, returncode, stderr, failure):
     assert sync.ssh_probe(sync.SshEndpoint("1.2.3.4", 22, 1)) == failure
 
 
+UNCHECKED = (
+    "copies between its GPUs unchecked (cuMemAlloc_v2: CUDA_ERROR_OUT_OF_MEMORY)"
+)
+
+
+@pytest.mark.parametrize(
+    ("stdout", "result"),
+    [
+        (
+            "GPUPROBE OK cuda_devices=1\n",
+            sync.ProbeResult(sync.ProbeHealth.OK, "cuda_devices=1"),
+        ),
+        (
+            f"GPUPROBE OK cuda_devices=2; {UNCHECKED}\n",
+            sync.ProbeResult(sync.ProbeHealth.OK, "cuda_devices=2", UNCHECKED),
+        ),
+        (
+            "GPUPROBE FAIL p2p-corrupt GPU 0->1\n",
+            sync.ProbeResult(sync.ProbeHealth.BAD, "p2p-corrupt GPU 0->1"),
+        ),
+    ],
+)
+def test_gpu_probe_verdicts(monkeypatch, stdout, result):
+    def run(cmd, **kwargs):
+        return subprocess.CompletedProcess(cmd, 0, stdout, "")
+
+    monkeypatch.setattr(subprocess, "run", run)
+    assert sync.gpu_probe(sync.SshEndpoint("1.2.3.4", 22, 1)) == result
+
+
+def test_sync_notes_unchecked_gpu_copies(monkeypatch, write_config, tmp_path, capsys):
+    write_config(f'[ssh]\nconfig_file = "{tmp_path / "config_vastpp"}"\n')
+    inst = {
+        "id": 7,
+        "cur_state": "running",
+        "gpu_name": "RTX 3090",
+        "public_ipaddr": "1.2.3.4",
+        "ports": {"22/tcp": [{"HostPort": "4000"}]},
+    }
+    gpu = sync.ProbeResult(sync.ProbeHealth.OK, "cuda_devices=2", UNCHECKED)
+    net = sync.ProbeResult(sync.ProbeHealth.OK, "900Mbps, 15ms via a")
+    monkeypatch.setattr(
+        sync, "fetch_instances_until_ready", lambda: ((inst,), {7: gpu}, {7: net}, {})
+    )
+    monkeypatch.setattr(sync.lease, "ensure_all", lambda hosts: None)
+    assert sync._sync() == 0
+    assert f"note: 7 added but {UNCHECKED}\n" in capsys.readouterr().err
+
+
 def test_host_key_changed_problem():
     inst = {"id": 5, "cur_state": "running"}
     endpoint = sync.SshEndpoint("1.2.3.4", 22, 5)
